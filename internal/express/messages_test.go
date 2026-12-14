@@ -30,16 +30,19 @@ func historyPayload(chatID string, limit int, before string) map[string]any {
 
 // expectHistory ждёт подписку на чат и events_history; events — от новых к старым.
 func (d clientDeps) expectHistory(chatID string, limit int, before string, events ...express.Event) {
-	topic := "groupchat:" + chatID
+	gomock.InOrder(d.expectSubscribe(chatID), d.expectPage(chatID, limit, before, events))
+}
 
-	gomock.InOrder(
-		d.socket.EXPECT().
-			Request(gomock.Any(), topic, "subscribe_to_chat_activities", jsonEq(map[string]any{"group_chat_id": chatID})).
-			Return(mustJSON(map[string]any{}), nil),
-		d.socket.EXPECT().
-			Request(gomock.Any(), topic, "events_history", jsonEq(historyPayload(chatID, limit, before))).
-			Return(mustJSON(map[string]any{"history": events}), nil),
-	)
+func (d clientDeps) expectSubscribe(chatID string) *gomock.Call {
+	return d.socket.EXPECT().
+		Request(gomock.Any(), "groupchat:"+chatID, "subscribe_to_chat_activities", jsonEq(map[string]any{"group_chat_id": chatID})).
+		Return(mustJSON(map[string]any{}), nil)
+}
+
+func (d clientDeps) expectPage(chatID string, limit int, before string, events []express.Event) *gomock.Call {
+	return d.socket.EXPECT().
+		Request(gomock.Any(), "groupchat:"+chatID, "events_history", jsonEq(historyPayload(chatID, limit, before))).
+		Return(mustJSON(map[string]any{"history": events}), nil)
 }
 
 func (d clientDeps) expectSenderKey() {
@@ -58,13 +61,7 @@ func (d clientDeps) expectSenderName() {
 func (d clientDeps) ownEvent(syncID, insertedAt, body string) express.Event {
 	GinkgoHelper()
 
-	own := eventFactory{ours: d.f.ours, sender: d.f.ours}
-	ev := own.event(syncID, textPayload(body))
-	ev.Sender = selfHUID
-	ev.SenderKeyID = ourCTSKeyID
-	ev.InsertedAt = insertedAt
-
-	return ev
+	return d.ownIn(testChatID, syncID, insertedAt, body)
 }
 
 func (d clientDeps) textEvent(syncID, insertedAt, body string) express.Event {
@@ -244,10 +241,7 @@ var _ = Describe("Client.Messages", func() {
 		ev := d.textEvent("s1", "2026-12-14T09:00:00Z", "обсудим?")
 		ev.Meta.ThreadStarted = true
 		d.expectHistory(testChatID, 20, "", ev)
-		d.socket.EXPECT().
-			Request(gomock.Any(), "system", "thread_list",
-				jsonEq(map[string]any{"group_chat_id": testChatID, "limit": 200, "request_version": 2})).
-			Return(mustJSON(map[string]any{"thread_list": []map[string]any{{"thread_id": "s1", "counter": 3}}}), nil)
+		d.expectThreadList(testChatID, map[string]any{"thread_id": "s1", "counter": 3})
 		d.expectSenderKey()
 		d.expectSenderName()
 

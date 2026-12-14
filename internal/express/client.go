@@ -39,7 +39,7 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // ChatType is a kind of chat.
 type ChatType string
 
-// Chat types; unknown server types are passed through as is.
+// Chat types.
 const (
 	ChatDM      ChatType = "dm"
 	ChatGroup   ChatType = "group"
@@ -202,11 +202,12 @@ func (c *Client) listChats(ctx context.Context, sock Socket) ([]listedChat, erro
 	chats := make([]listedChat, 0, len(resp.ChatList))
 
 	for _, ch := range resp.ChatList {
-		if !readable(ch.Type) {
+		kind, ok := chatTypes[ch.Type]
+		if !ok {
 			continue
 		}
 
-		chat := Chat{ID: ch.ID, Name: ch.Name, Type: chatType(ch.Type), Members: ch.Members}
+		chat := Chat{ID: ch.ID, Name: ch.Name, Type: kind, Members: ch.Members}
 
 		if ch.Type == "chat" {
 			if name, ok := c.knownName(c.otherMember(ch)); ok {
@@ -230,28 +231,13 @@ func (c *Client) otherMember(ch wireChat) string {
 	return ""
 }
 
-// readable reports whether a chat of the server's type t holds messages.
-// Other types (like "global" or "voex_call") answer "unmatched topic".
-func readable(t string) bool {
-	switch t {
-	case "chat", "group_chat", "channel", "notes":
-		return true
-	default:
-		return false
-	}
-}
-
-func chatType(t string) ChatType {
-	switch t {
-	case "chat":
-		return ChatDM
-	case "group_chat":
-		return ChatGroup
-	case "channel":
-		return ChatChannel
-	default:
-		return ChatType(t)
-	}
+// chatTypes maps the server's readable chat types to ours. Other types (like
+// "global" or "voex_call") hold no messages and answer "unmatched topic".
+var chatTypes = map[string]ChatType{
+	"chat":       ChatDM,
+	"group_chat": ChatGroup,
+	"channel":    ChatChannel,
+	"notes":      ChatNotes,
 }
 
 // FindChats returns chats whose name contains query, case-insensitively.
@@ -286,6 +272,10 @@ func (c *Client) ResolveChat(ctx context.Context, query string) (Chat, error) {
 		return Chat{}, err
 	}
 
+	return resolveChat(chats, query)
+}
+
+func resolveChat(chats []Chat, query string) (Chat, error) {
 	query = strings.TrimSpace(query)
 
 	if uuidPattern.MatchString(query) {
@@ -344,7 +334,9 @@ func (c *Client) read(ctx context.Context, chatID string, limit int, beforeID st
 	}
 	defer sock.Close() //nolint:errcheck // a read-only socket
 
-	events, err := history(ctx, sock, chatID, limit, beforeID)
+	subscribe(ctx, sock, chatID)
+
+	events, err := historyPage(ctx, sock, chatID, limit, beforeID)
 	if err != nil {
 		return Page{}, err
 	}
@@ -376,12 +368,6 @@ func (c *Client) read(ctx context.Context, chatID string, limit int, beforeID st
 	items := c.normalize(ctx, msgs, replies)
 
 	return Page{Count: len(items), HasMore: hasMore, Messages: items}, nil
-}
-
-func history(ctx context.Context, sock Socket, chatID string, limit int, beforeID string) ([]Event, error) {
-	subscribe(ctx, sock, chatID)
-
-	return historyPage(ctx, sock, chatID, limit, beforeID)
 }
 
 // subscribe joins a chat's topic as the web client does before reading. The
@@ -423,24 +409,13 @@ func historyPage(ctx context.Context, sock Socket, chatID string, limit int, bef
 }
 
 func threadReplies(ctx context.Context, sock Socket, chatID string) (map[string]int, error) {
-	raw, err := sock.Request(ctx, "system", "thread_list",
-		map[string]any{"group_chat_id": chatID, "limit": threadListLimit, "request_version": 2})
+	threads, err := listThreads(ctx, sock, chatID)
 	if err != nil {
 		return nil, err
 	}
 
-	var resp struct {
-		ThreadList []struct {
-			ThreadID string `json:"thread_id"`
-			Counter  int    `json:"counter"`
-		} `json:"thread_list"`
-	}
-	if err := json.Unmarshal(raw, &resp); err != nil {
-		return nil, err
-	}
-
-	out := make(map[string]int, len(resp.ThreadList))
-	for _, t := range resp.ThreadList {
+	out := make(map[string]int, len(threads))
+	for _, t := range threads {
 		out[t.ThreadID] = t.Counter
 	}
 

@@ -40,21 +40,14 @@ func (d clientDeps) expectThreadList(chatID any, threads ...map[string]any) {
 		Return(mustJSON(map[string]any{"thread_list": threads}), nil)
 }
 
-// expectPages ждёт подписку на чат и по странице events_history на каждый
-// набор событий; курсор следующей страницы — последнее событие предыдущей.
+// expectPages ждёт подписку на чат и по странице events_history из 200 событий
+// на каждый набор; курсор следующей страницы — последнее событие предыдущей.
 func (d clientDeps) expectPages(chatID string, pages ...[]express.Event) {
-	topic := "groupchat:" + chatID
-	calls := []any{
-		d.socket.EXPECT().
-			Request(gomock.Any(), topic, "subscribe_to_chat_activities", gomock.Any()).
-			Return(mustJSON(map[string]any{}), nil),
-	}
+	calls := []any{d.expectSubscribe(chatID)}
 
 	before := ""
 	for _, events := range pages {
-		calls = append(calls, d.socket.EXPECT().
-			Request(gomock.Any(), topic, "events_history", jsonEq(historyPayload(chatID, 200, before))).
-			Return(mustJSON(map[string]any{"history": events}), nil))
+		calls = append(calls, d.expectPage(chatID, 200, before, events))
 
 		if len(events) > 0 {
 			before = events[len(events)-1].SyncID
@@ -220,7 +213,7 @@ var _ = Describe("Client.OwnMessages", func() {
 		d.expectPages(teamID, []express.Event{d.ownIn(teamID, "s1", recent, "моё")})
 		d.expectSelfName()
 
-		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, ChatID: teamID})
+		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, Chat: teamID})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ownTexts(res)).To(Equal([]string{"моё"}))
@@ -235,10 +228,35 @@ var _ = Describe("Client.OwnMessages", func() {
 		d.expectPages(ownThreadID, []express.Event{d.ownIn(ownThreadID, "t1", recent, "в треде")})
 		d.expectSelfName()
 
-		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, ChatID: teamID})
+		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, Chat: teamID})
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res.Messages[0].Chat).To(Equal("Команда"))
+	})
+
+	It("находит чат по части имени в том же списке чатов", func(ctx SpecContext) {
+		d.expectSocket()
+		d.expectChatList(activeChat(teamID, "Команда", recent), activeChat(opsID, "Эксплуатация", recent))
+		d.expectThreadList(opsID)
+		d.expectPages(opsID, []express.Event{d.ownIn(opsID, "s1", recent, "моё")})
+		d.expectSelfName()
+
+		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, Chat: "эксплуат"})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Messages[0].Chat).To(Equal("Эксплуатация"))
+	})
+
+	Context("когда имени подходят несколько чатов", func() {
+		It("возвращает AmbiguousChatError, ничего не читая", func(ctx SpecContext) {
+			d.expectSocket()
+			d.expectChatList(activeChat(teamID, "Команда", recent), activeChat(opsID, "Команда эксплуатации", recent))
+
+			_, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, Chat: "команда"})
+
+			var ambiguous *express.AmbiguousChatError
+			Expect(errors.As(err, &ambiguous)).To(BeTrue())
+		})
 	})
 
 	Context("когда историю чата прочитать не удалось", func() {
@@ -247,8 +265,7 @@ var _ = Describe("Client.OwnMessages", func() {
 			d.expectChatList(activeChat(teamID, "Команда", recent), activeChat(opsID, "Эксплуатация", recent))
 			d.expectThreadList(nil)
 			gomock.InOrder(
-				d.socket.EXPECT().Request(gomock.Any(), "groupchat:"+teamID, "subscribe_to_chat_activities", gomock.Any()).
-					Return(mustJSON(map[string]any{}), nil),
+				d.expectSubscribe(teamID),
 				d.socket.EXPECT().Request(gomock.Any(), "groupchat:"+teamID, "events_history", gomock.Any()).
 					Return(nil, errors.New("timeout")),
 			)

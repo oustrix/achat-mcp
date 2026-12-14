@@ -15,7 +15,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -75,19 +74,18 @@ func run(args []string, log *slog.Logger) error {
 // serve runs the MCP server on stdin/stdout until the client hangs up.
 // It starts without a login: tools then explain how to log in.
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
-	httpClient := &http.Client{Timeout: httpTimeout}
-	session := newSession(cfg, httpClient)
+	session := newSession(cfg)
 
-	reader := &mcpserver.LazyReader{Builder: mcpserver.BuilderFunc(func(ctx context.Context) (mcpserver.Reader, error) {
-		client, err := newClient(ctx, cfg, session, httpClient)
+	readers := &mcpserver.Memo{Builder: mcpserver.BuilderFunc(func(ctx context.Context) (mcpserver.Reader, error) {
+		client, err := newClient(ctx, cfg, session)
 		if err != nil {
-			return nil, err
+			return nil, err // not a typed nil in the interface
 		}
 
 		return client, nil
 	})}
 
-	server := mcpserver.NewServer(mcpserver.Options{Reader: reader, Auth: session})
+	server := mcpserver.NewServer(mcpserver.Options{Readers: readers, Auth: session})
 
 	log.Info("serving MCP on stdio", "version", mcpserver.Version)
 
@@ -135,10 +133,9 @@ func probe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	httpClient := &http.Client{Timeout: httpTimeout}
-	session := newSession(cfg, httpClient)
+	session := newSession(cfg)
 
-	client, err := newClient(ctx, cfg, session, httpClient)
+	client, err := newClient(ctx, cfg, session)
 	if err != nil {
 		return err
 	}

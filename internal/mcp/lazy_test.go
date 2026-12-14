@@ -8,41 +8,39 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"github.com/oustrix/achat-mcp/internal/config"
-	"github.com/oustrix/achat-mcp/internal/express"
 	"github.com/oustrix/achat-mcp/internal/mcp"
 	"github.com/oustrix/achat-mcp/internal/mcp/mocks"
 )
 
-var _ = Describe("LazyReader", func() {
+var _ = Describe("Memo", func() {
 	var (
 		d       deps
 		builder *mocks.MockBuilder
-		lazy    *mcp.LazyReader
+		memo    *mcp.Memo
 	)
 
 	BeforeEach(func() {
 		d = newDeps()
 		builder = mocks.NewMockBuilder(gomock.NewController(GinkgoT()))
-		lazy = &mcp.LazyReader{Builder: builder}
+		memo = &mcp.Memo{Builder: builder}
 	})
 
-	It("собирает читателя один раз и дальше переиспользует", func(ctx SpecContext) {
+	It("собирает читателя один раз и дальше отдаёт его же", func(ctx SpecContext) {
 		builder.EXPECT().Build(gomock.Any()).Return(d.reader, nil)
-		d.reader.EXPECT().Chats(gomock.Any()).Return([]express.Chat{team}, nil).Times(2)
 
-		_, err := lazy.Chats(ctx)
+		_, err := memo.Build(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		chats, err := lazy.Chats(ctx)
+		r, err := memo.Build(ctx)
 
 		Expect(err).NotTo(HaveOccurred())
-		Expect(chats).To(Equal([]express.Chat{team}))
+		Expect(r).To(BeIdenticalTo(d.reader))
 	})
 
 	Context("когда собрать не удалось", func() {
 		It("возвращает ошибку сборки", func(ctx SpecContext) {
 			builder.EXPECT().Build(gomock.Any()).Return(nil, config.ErrNotLoggedIn)
 
-			_, err := lazy.Thread(ctx, threadID, 0)
+			_, err := memo.Build(ctx)
 
 			Expect(err).To(MatchError(config.ErrNotLoggedIn))
 		})
@@ -52,14 +50,28 @@ var _ = Describe("LazyReader", func() {
 				builder.EXPECT().Build(gomock.Any()).Return(nil, errors.New("no network")),
 				builder.EXPECT().Build(gomock.Any()).Return(d.reader, nil),
 			)
-			d.reader.EXPECT().FindChats(gomock.Any(), "команда").Return([]express.Chat{team}, nil)
 
-			_, err := lazy.FindChats(ctx, "команда")
+			_, err := memo.Build(ctx)
 			Expect(err).To(HaveOccurred())
-			chats, err := lazy.FindChats(ctx, "команда")
+			r, err := memo.Build(ctx)
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(chats).To(Equal([]express.Chat{team}))
+			Expect(r).To(BeIdenticalTo(d.reader))
+		})
+	})
+})
+
+var _ = Describe("Сборка читателя", func() {
+	Context("когда пользователь не вошёл", func() {
+		It("инструменты подсказывают выполнить login", func(ctx SpecContext) {
+			d := newDeps()
+			builder := mocks.NewMockBuilder(gomock.NewController(GinkgoT()))
+			builder.EXPECT().Build(gomock.Any()).Return(nil, config.ErrNotLoggedIn)
+
+			res := d.callWith(ctx, builder, "chats_list", nil)
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("achat-mcp login"))
 		})
 	})
 })

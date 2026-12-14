@@ -19,17 +19,18 @@ const Version = "0.1.0"
 
 // Options configure the server.
 type Options struct {
-	Reader Reader
-	Auth   Auth
+	// Readers hands out the reader for each call (see Memo).
+	Readers Builder
+	Auth    Auth
 	// Location reads dates in since; nil means time.Local.
 	Location *time.Location
 	// Now is the current time; nil means time.Now.
 	Now func() time.Time
 }
 
-// MaxOwnPeriod bounds my_messages: it reads every active chat's history back
-// to since.
-const MaxOwnPeriod = 30 * 24 * time.Hour
+// maxOwnDays bounds my_messages: it reads every active chat's history back to
+// since. The jsonschema tag of OwnInput.Since repeats it.
+const maxOwnDays = 30
 
 // OwnInput is the my_messages input.
 type OwnInput struct {
@@ -110,9 +111,10 @@ func NewServer(opts Options) *mcp.Server {
 			"Page back with before_message_id (the oldest sync_id seen) while has_more is true."), t.messagesList)
 	mcp.AddTool(s, readOnly("thread_read",
 		"Read a thread: pass the sync_id of the message that started it (thread_started is true)."), t.threadRead)
-	mcp.AddTool(s, readOnly("my_messages",
-		"List the user's own messages since a moment (at most 30 days ago) across all chats and threads, "+
-			"or in one chat, oldest first, each with its chat. Chats not read to the end are listed in incomplete."), t.myMessages)
+	mcp.AddTool(s, readOnly("my_messages", fmt.Sprintf(
+		"List the user's own messages since a moment (at most %d days ago) across all chats and threads, "+
+			"or in one chat, oldest first, each with its chat. Chats not read to the end are listed in incomplete.",
+		maxOwnDays)), t.myMessages)
 	mcp.AddTool(s, readOnly("status",
 		"Check the login: user and access token expiry."), t.status)
 
@@ -133,13 +135,27 @@ type tools struct {
 	opts Options
 }
 
+func (t tools) reader(ctx context.Context) (Reader, error) {
+	r, err := t.opts.Readers.Build(ctx)
+	if err != nil {
+		return nil, explain(err)
+	}
+
+	return r, nil
+}
+
 func (t tools) chatsList(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ChatsOutput, error) {
-	chats, err := t.opts.Reader.Chats(ctx)
+	r, err := t.reader(ctx)
+	if err != nil {
+		return nil, ChatsOutput{}, err
+	}
+
+	chats, err := r.Chats(ctx)
 	if err != nil {
 		return nil, ChatsOutput{}, explain(err)
 	}
 
-	return nil, chatsOutput(chats), nil
+	return nil, ChatsOutput{Count: len(chats), Chats: nonNil(chats)}, nil
 }
 
 func (t tools) chatsFind(ctx context.Context, _ *mcp.CallToolRequest, in FindInput) (*mcp.CallToolResult, ChatsOutput, error) {
@@ -148,20 +164,17 @@ func (t tools) chatsFind(ctx context.Context, _ *mcp.CallToolRequest, in FindInp
 		return nil, ChatsOutput{}, errors.New("query is required")
 	}
 
-	chats, err := t.opts.Reader.FindChats(ctx, query)
+	r, err := t.reader(ctx)
+	if err != nil {
+		return nil, ChatsOutput{}, err
+	}
+
+	chats, err := r.FindChats(ctx, query)
 	if err != nil {
 		return nil, ChatsOutput{}, explain(err)
 	}
 
-	return nil, chatsOutput(chats), nil
-}
-
-func chatsOutput(chats []express.Chat) ChatsOutput {
-	if chats == nil {
-		chats = []express.Chat{}
-	}
-
-	return ChatsOutput{Count: len(chats), Chats: chats}
+	return nil, ChatsOutput{Count: len(chats), Chats: nonNil(chats)}, nil
 }
 
 func (t tools) messagesList(ctx context.Context, _ *mcp.CallToolRequest, in MessagesInput) (*mcp.CallToolResult, MessagesOutput, error) {
@@ -172,27 +185,32 @@ func (t tools) messagesList(ctx context.Context, _ *mcp.CallToolRequest, in Mess
 
 	opts := express.MessagesOptions{Limit: in.Limit, BeforeID: strings.TrimSpace(in.BeforeMessageID)}
 
-	if since := strings.TrimSpace(in.Since); since != "" {
-		at, err := express.ParseSince(since, t.location())
+	if in.Since != "" {
+		since, err := t.parseSince(in.Since)
 		if err != nil {
-			return nil, MessagesOutput{}, fmt.Errorf("since: want an ISO time or YYYY-MM-DD: %w", err)
+			return nil, MessagesOutput{}, err
 		}
 
-		opts.Since = at
+		opts.Since = since
 	}
 
-	chat, err := t.opts.Reader.ResolveChat(ctx, query)
+	r, err := t.reader(ctx)
+	if err != nil {
+		return nil, MessagesOutput{}, err
+	}
+
+	chat, err := r.ResolveChat(ctx, query)
 	if err != nil {
 		return nil, MessagesOutput{}, explain(err)
 	}
 
-	page, err := t.opts.Reader.Messages(ctx, chat.ID, opts)
+	page, err := r.Messages(ctx, chat.ID, opts)
 	if err != nil {
 		return nil, MessagesOutput{}, explain(err)
 	}
 
 	return nil, MessagesOutput{
-		ChatID: chat.ID, Chat: chat.Name, Count: page.Count, HasMore: page.HasMore, Messages: items(page),
+		ChatID: chat.ID, Chat: chat.Name, Count: page.Count, HasMore: page.HasMore, Messages: nonNil(page.Messages),
 	}, nil
 }
 
@@ -202,20 +220,51 @@ func (t tools) threadRead(ctx context.Context, _ *mcp.CallToolRequest, in Thread
 		return nil, ThreadOutput{}, errors.New("message_id is required: the sync_id of the message that started the thread")
 	}
 
-	page, err := t.opts.Reader.Thread(ctx, id, in.Limit)
+	r, err := t.reader(ctx)
+	if err != nil {
+		return nil, ThreadOutput{}, err
+	}
+
+	page, err := r.Thread(ctx, id, in.Limit)
 	if err != nil {
 		return nil, ThreadOutput{}, explain(err)
 	}
 
-	return nil, ThreadOutput{ThreadID: id, Count: page.Count, HasMore: page.HasMore, Messages: items(page)}, nil
+	return nil, ThreadOutput{ThreadID: id, Count: page.Count, HasMore: page.HasMore, Messages: nonNil(page.Messages)}, nil
 }
 
-func items(page express.Page) []express.Item {
-	if page.Messages == nil {
-		return []express.Item{}
+func (t tools) myMessages(ctx context.Context, _ *mcp.CallToolRequest, in OwnInput) (*mcp.CallToolResult, OwnOutput, error) {
+	if strings.TrimSpace(in.Since) == "" {
+		return nil, OwnOutput{}, fmt.Errorf("since is required: an ISO time or YYYY-MM-DD, at most %d days ago", maxOwnDays)
 	}
 
-	return page.Messages
+	since, err := t.parseSince(in.Since)
+	if err != nil {
+		return nil, OwnOutput{}, err
+	}
+
+	if since.Before(t.now().AddDate(0, 0, -maxOwnDays)) {
+		return nil, OwnOutput{}, fmt.Errorf(
+			"since: the period is limited to %d days; read older history per chat with messages_list", maxOwnDays)
+	}
+
+	r, err := t.reader(ctx)
+	if err != nil {
+		return nil, OwnOutput{}, err
+	}
+
+	res, err := r.OwnMessages(ctx, express.OwnOptions{Since: since, Chat: strings.TrimSpace(in.Chat)})
+	if err != nil {
+		return nil, OwnOutput{}, explain(err)
+	}
+
+	return nil, OwnOutput{
+		Since:      since.In(t.location()).Format(time.RFC3339),
+		Count:      len(res.Messages),
+		Scanned:    res.Scanned,
+		Incomplete: res.Incomplete,
+		Messages:   nonNil(res.Messages),
+	}, nil
 }
 
 func (t tools) status(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, StatusOutput, error) {
@@ -232,49 +281,14 @@ func (t tools) status(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (
 	return nil, out, nil
 }
 
-func (t tools) myMessages(ctx context.Context, _ *mcp.CallToolRequest, in OwnInput) (*mcp.CallToolResult, OwnOutput, error) {
-	raw := strings.TrimSpace(in.Since)
-	if raw == "" {
-		return nil, OwnOutput{}, errors.New("since is required: an ISO time or YYYY-MM-DD, at most 30 days ago")
-	}
-
-	since, err := express.ParseSince(raw, t.location())
+// parseSince reads since in the server's location.
+func (t tools) parseSince(raw string) (time.Time, error) {
+	since, err := express.ParseSince(strings.TrimSpace(raw), t.location())
 	if err != nil {
-		return nil, OwnOutput{}, fmt.Errorf("since: want an ISO time or YYYY-MM-DD: %w", err)
+		return time.Time{}, fmt.Errorf("since: want an ISO time or YYYY-MM-DD: %w", err)
 	}
 
-	if since.Before(t.now().Add(-MaxOwnPeriod)) {
-		return nil, OwnOutput{}, errors.New("since: the period is limited to 30 days; read older history per chat with messages_list")
-	}
-
-	opts := express.OwnOptions{Since: since}
-
-	if query := strings.TrimSpace(in.Chat); query != "" {
-		chat, err := t.opts.Reader.ResolveChat(ctx, query)
-		if err != nil {
-			return nil, OwnOutput{}, explain(err)
-		}
-
-		opts.ChatID = chat.ID
-	}
-
-	res, err := t.opts.Reader.OwnMessages(ctx, opts)
-	if err != nil {
-		return nil, OwnOutput{}, explain(err)
-	}
-
-	msgs := res.Messages
-	if msgs == nil {
-		msgs = []express.OwnItem{}
-	}
-
-	return nil, OwnOutput{
-		Since:      since.In(t.location()).Format(time.RFC3339),
-		Count:      len(msgs),
-		Scanned:    res.Scanned,
-		Incomplete: res.Incomplete,
-		Messages:   msgs,
-	}, nil
+	return since, nil
 }
 
 func (t tools) now() time.Time {
@@ -291,6 +305,15 @@ func (t tools) location() *time.Location {
 	}
 
 	return time.Local
+}
+
+// nonNil keeps empty lists as [] in the output, not null.
+func nonNil[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+
+	return s
 }
 
 // explain adds what to do about errors the user can fix.

@@ -266,7 +266,7 @@ var _ = Describe("my_messages", func() {
 	It("собирает свои сообщения по всем чатам с начала периода", func(ctx SpecContext) {
 		d.reader.EXPECT().
 			OwnMessages(gomock.Any(), gomock.Cond(func(o express.OwnOptions) bool {
-				return o.ChatID == "" && o.Since.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, zone))
+				return o.Chat == "" && o.Since.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, zone))
 			})).
 			Return(mine, nil)
 
@@ -280,9 +280,8 @@ var _ = Describe("my_messages", func() {
 	})
 
 	It("с chat ищет только в этом чате", func(ctx SpecContext) {
-		d.reader.EXPECT().ResolveChat(gomock.Any(), "команда").Return(team, nil)
 		d.reader.EXPECT().
-			OwnMessages(gomock.Any(), gomock.Cond(func(o express.OwnOptions) bool { return o.ChatID == teamID })).
+			OwnMessages(gomock.Any(), gomock.Cond(func(o express.OwnOptions) bool { return o.Chat == "команда" })).
 			Return(mine, nil)
 
 		var out mcp.OwnOutput

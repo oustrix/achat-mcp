@@ -15,13 +15,14 @@ import (
 
 const httpTimeout = 30 * time.Second
 
-// newSession serves the stored credentials and refreshes the token.
-func newSession(cfg config.Config, httpClient *http.Client) *auth.Session {
-	return &auth.Session{Config: cfg, Store: config.NewStore(cfg.StateDir), HTTP: httpClient}
+// newSession serves the stored credentials and refreshes the token; its HTTP
+// client is shared by everything built on it.
+func newSession(cfg config.Config) *auth.Session {
+	return &auth.Session{Config: cfg, Store: config.NewStore(cfg.StateDir), HTTP: &http.Client{Timeout: httpTimeout}}
 }
 
 // newClient builds the read-only client from the stored credentials.
-func newClient(ctx context.Context, cfg config.Config, session *auth.Session, httpClient *http.Client) (*express.Client, error) {
+func newClient(ctx context.Context, cfg config.Config, session *auth.Session) (*express.Client, error) {
 	creds, err := session.Credentials(ctx)
 	if err != nil {
 		return nil, err
@@ -33,7 +34,7 @@ func newClient(ctx context.Context, cfg config.Config, session *auth.Session, ht
 
 	return &express.Client{
 		Dialer: &cts.Dialer{BaseURL: "wss://" + cfg.Host, Origin: cfg.WebOrigin(), Tokens: session},
-		API:    &cts.API{BaseURL: cfg.BaseURL(), Origin: cfg.WebOrigin(), Tokens: session, HTTP: httpClient},
+		API:    &cts.API{BaseURL: cfg.BaseURL(), Origin: cfg.WebOrigin(), Tokens: session, HTTP: session.HTTP},
 		Keys: express.Keys{
 			CTSKeyID:   creds.CTS.KeyID,
 			CTSPrivate: (*[crypto.KeySize]byte)(creds.CTS.Private),

@@ -38,11 +38,23 @@ func newDeps() deps {
 	return deps{reader: mocks.NewMockReader(ctrl), auth: mocks.NewMockAuth(ctrl)}
 }
 
+// readers отдаёт мок читателя на каждый вызов.
+func (d deps) readers() mcp.Builder {
+	return mcp.BuilderFunc(func(context.Context) (mcp.Reader, error) { return d.reader, nil })
+}
+
 // connect запускает сервер и подключает к нему клиента в памяти.
 func (d deps) connect(ctx context.Context) *sdk.ClientSession {
 	GinkgoHelper()
 
-	server := mcp.NewServer(mcp.Options{Reader: d.reader, Auth: d.auth, Location: zone, Now: func() time.Time { return now }})
+	return d.connectWith(ctx, d.readers())
+}
+
+// connectWith — то же со своим источником читателя.
+func (d deps) connectWith(ctx context.Context, readers mcp.Builder) *sdk.ClientSession {
+	GinkgoHelper()
+
+	server := mcp.NewServer(mcp.Options{Readers: readers, Auth: d.auth, Location: zone, Now: func() time.Time { return now }})
 	serverT, clientT := sdk.NewInMemoryTransports()
 
 	ss, err := server.Connect(ctx, serverT, nil)
@@ -61,7 +73,14 @@ func (d deps) connect(ctx context.Context) *sdk.ClientSession {
 func (d deps) call(ctx context.Context, name string, args map[string]any) *sdk.CallToolResult {
 	GinkgoHelper()
 
-	res, err := d.connect(ctx).CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
+	return d.callWith(ctx, d.readers(), name, args)
+}
+
+// callWith вызывает инструмент на сервере со своим источником читателя.
+func (d deps) callWith(ctx context.Context, readers mcp.Builder, name string, args map[string]any) *sdk.CallToolResult {
+	GinkgoHelper()
+
+	res, err := d.connectWith(ctx, readers).CallTool(ctx, &sdk.CallToolParams{Name: name, Arguments: args})
 	Expect(err).NotTo(HaveOccurred())
 
 	return res

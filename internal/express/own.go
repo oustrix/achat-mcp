@@ -15,8 +15,9 @@ const ownMaxPages = 10
 type OwnOptions struct {
 	// Since drops older messages; required.
 	Since time.Time
-	// ChatID limits the search to one chat and its threads; empty means all chats.
-	ChatID string
+	// Chat limits the search to one chat and its threads: a chat_id or a
+	// unique part of its name (see ResolveChat). Empty means all chats.
+	Chat string
 }
 
 // OwnItem is one of the user's messages with where it was written.
@@ -39,9 +40,17 @@ type OwnResult struct {
 
 // ownSource is a chat or a thread to read.
 type ownSource struct {
-	id       string // what to read: a chat or a thread id
-	chat     Chat   // the chat it belongs to
+	chat     Chat // the chat, or the chat the thread belongs to
 	threadID string
+}
+
+// target is the id to read: the thread's, else the chat's.
+func (s ownSource) target() string {
+	if s.threadID != "" {
+		return s.threadID
+	}
+
+	return s.chat.ID
 }
 
 func (s ownSource) label() string {
@@ -67,24 +76,37 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 		return OwnResult{}, err
 	}
 
-	var res OwnResult
-
 	byID := make(map[string]Chat, len(listed))
-	var sources []ownSource
+	chats := make([]Chat, 0, len(listed))
 
 	for _, l := range listed {
 		byID[l.ID] = l.Chat
+		chats = append(chats, l.Chat)
+	}
 
-		if opts.ChatID != "" && l.ID != opts.ChatID {
-			continue
+	chatID := ""
+
+	if opts.Chat != "" {
+		chat, err := resolveChat(chats, opts.Chat)
+		if err != nil {
+			return OwnResult{}, err
 		}
 
-		if active(l.lastEvent, opts.Since) {
-			sources = append(sources, ownSource{id: l.ID, chat: l.Chat})
+		chatID = chat.ID
+	}
+
+	var (
+		res     OwnResult
+		sources []ownSource
+	)
+
+	for _, l := range listed {
+		if (chatID == "" || l.ID == chatID) && active(l.lastEvent, opts.Since) {
+			sources = append(sources, ownSource{chat: l.Chat})
 		}
 	}
 
-	threads, err := listThreads(ctx, sock, opts.ChatID)
+	threads, err := listThreads(ctx, sock, chatID)
 	if err != nil {
 		res.Incomplete = append(res.Incomplete, "threads (thread_list failed)")
 	}
@@ -95,7 +117,7 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 		}
 
 		if t.ChatID == "" {
-			t.ChatID = opts.ChatID
+			t.ChatID = chatID
 		}
 
 		chat, ok := byID[t.ChatID]
@@ -103,7 +125,7 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 			chat = Chat{ID: t.ChatID, Name: t.ChatID}
 		}
 
-		sources = append(sources, ownSource{id: t.ThreadID, chat: chat, threadID: t.ThreadID})
+		sources = append(sources, ownSource{chat: chat, threadID: t.ThreadID})
 	}
 
 	var (
@@ -112,7 +134,7 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 	)
 
 	for _, src := range sources {
-		found, complete, err := c.ownEvents(ctx, sock, src.id, opts.Since)
+		found, complete, err := c.ownEvents(ctx, sock, src.target(), opts.Since)
 		if ctx.Err() != nil {
 			return OwnResult{}, ctx.Err()
 		}
@@ -195,6 +217,7 @@ func (c *Client) ownEvents(ctx context.Context, sock Socket, id string, since ti
 type wireThread struct {
 	ThreadID    string `json:"thread_id"`
 	ChatID      string `json:"group_chat_id"`
+	Counter     int    `json:"counter"`
 	LastEventAt string `json:"last_event_inserted_at"`
 }
 
