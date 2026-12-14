@@ -3,7 +3,7 @@
 // Usage:
 //
 //	achat-mcp login   register this device by scanning a QR code
-//	achat-mcp probe   check the socket: authenticate and count chats
+//	achat-mcp probe   check the read path against the server (logs counts only)
 //
 // Configuration comes from the environment (see internal/config).
 // Everything except the MCP protocol itself goes to stderr.
@@ -11,19 +11,19 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"github.com/mdp/qrterminal/v3"
 
 	"github.com/oustrix/achat-mcp/internal/auth"
 	"github.com/oustrix/achat-mcp/internal/config"
-	"github.com/oustrix/achat-mcp/internal/ws"
+	"github.com/oustrix/achat-mcp/internal/express"
 )
 
 const (
@@ -95,49 +95,60 @@ func login(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	return nil
 }
 
-// probe authenticates on the socket and reports how many chats it sees.
-// It prints no chat content.
+// probe checks the whole read path against the server and logs only counts:
+// token, chats by type, and one chat's history (decrypted vs failed).
 func probe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	creds, err := config.NewStore(cfg.StateDir).Load()
+	client, session, err := newReader(ctx, cfg)
 	if err != nil {
 		return err
 	}
 
-	if creds.CTS == nil {
-		return errors.New("no cts key in credentials: run achat-mcp login")
-	}
-
-	log.Info("token", "expires_at", creds.TokenExpiresAt.Local().Format(time.RFC3339))
-
-	conn, err := ws.Dial(ctx, ws.Options{
-		BaseURL: "wss://" + cfg.Host,
-		Origin:  cfg.WebOrigin(),
-		Token:   creds.AccessToken,
-		KeyID:   creds.CTS.KeyID,
-	})
-	if err != nil {
-		return err
-	}
-	defer conn.Close() //nolint:errcheck // Close always returns nil
-
-	log.Info("socket authenticated")
-
-	resp, err := conn.Request(ctx, "system", "chat_list", map[string]any{"since": nil, "request_version": 6})
+	creds, err := session.Credentials(ctx)
 	if err != nil {
 		return err
 	}
 
-	var list struct {
-		ChatList []json.RawMessage `json:"chat_list"`
-	}
-	if err := json.Unmarshal(resp, &list); err != nil {
-		return fmt.Errorf("decode chat_list: %w", err)
+	log.Info("token ok", "expires_at", creds.TokenExpiresAt.Local().Format(time.RFC3339))
+
+	chats, err := client.Chats(ctx)
+	if err != nil {
+		return err
 	}
 
-	log.Info("chat_list ok", "chats", len(list.ChatList))
+	byType := map[express.ChatType]int{}
+	for _, c := range chats {
+		byType[c.Type]++
+	}
+
+	log.Info("chats ok", "total", len(chats), "dm", byType[express.ChatDM],
+		"group", byType[express.ChatGroup], "channel", byType[express.ChatChannel])
+
+	if len(chats) == 0 {
+		return nil
+	}
+
+	page, err := client.Messages(ctx, chats[0].ID, express.MessagesOptions{})
+	if err != nil {
+		return err
+	}
+
+	failed, named := 0, 0
+
+	for _, m := range page.Messages {
+		if strings.HasPrefix(m.Message, "[decrypt failed:") {
+			failed++
+		}
+
+		if m.Sender != "" && !strings.HasPrefix(m.SenderHUID, m.Sender) {
+			named++
+		}
+	}
+
+	log.Info("history ok", "messages", page.Count, "decrypt_failed", failed,
+		"with_sender_name", named, "has_more", page.HasMore)
 
 	return nil
 }
