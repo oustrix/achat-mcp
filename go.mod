@@ -7,6 +7,7 @@ require (
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
+	go.uber.org/mock v0.6.0
 	golang.org/x/crypto v0.61.0
 )
 
