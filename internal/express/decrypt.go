@@ -42,16 +42,48 @@ type EventMeta struct {
 
 // Event is one history event as the server sends it.
 type Event struct {
-	SyncID      string    `json:"sync_id"`
-	EventType   string    `json:"event_type"`
-	GroupChatID string    `json:"group_chat_id"`
-	Sender      string    `json:"sender"`
-	SenderKeyID string    `json:"sender_key_id"`
-	InsertedAt  string    `json:"inserted_at"`
-	Payload     string    `json:"payload"`
-	Key         *EventKey `json:"key"`
-	Meta        EventMeta `json:"meta"`
-	EditedAt    *string   `json:"edited_at"`
+	SyncID      string `json:"sync_id"`
+	EventType   string `json:"event_type"`
+	GroupChatID string `json:"group_chat_id"`
+	Sender      string `json:"sender"`
+	SenderKeyID string `json:"sender_key_id"`
+	InsertedAt  string `json:"inserted_at"`
+	// Payload is the sealed body (base64) when the server sends a string.
+	Payload string `json:"payload"`
+	// PlainPayload is the payload when the server sends an object instead:
+	// service events, and messages that are not encrypted.
+	PlainPayload json.RawMessage `json:"-"`
+	Key          *EventKey       `json:"key"`
+	Meta         EventMeta       `json:"meta"`
+	EditedAt     *string         `json:"edited_at"`
+}
+
+// UnmarshalJSON accepts a payload that is a string or an object.
+func (e *Event) UnmarshalJSON(data []byte) error {
+	type plain Event
+
+	var wire struct {
+		*plain
+		Payload json.RawMessage `json:"payload"`
+	}
+
+	wire.plain = (*plain)(e)
+
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+
+	e.Payload, e.PlainPayload = "", nil
+
+	switch raw := wire.Payload; {
+	case len(raw) == 0 || string(raw) == "null":
+	case raw[0] == '"':
+		return json.Unmarshal(raw, &e.Payload)
+	default:
+		e.PlainPayload = raw
+	}
+
+	return nil
 }
 
 // Keys are our cts key, used to open message keys.
@@ -154,6 +186,16 @@ func DecryptEvent(ev Event, keys Keys, senderPub []byte) (Message, error) {
 	var p wirePayload
 	if err := json.Unmarshal(plain, &p); err != nil {
 		return Message{}, fmt.Errorf("express: decode payload: %w", err)
+	}
+
+	return toMessage(ev, p), nil
+}
+
+// PlainMessage reads a message whose payload came unencrypted.
+func PlainMessage(ev Event) (Message, error) {
+	var p wirePayload
+	if err := json.Unmarshal(ev.PlainPayload, &p); err != nil {
+		return Message{}, fmt.Errorf("express: decode plain payload: %w", err)
 	}
 
 	return toMessage(ev, p), nil

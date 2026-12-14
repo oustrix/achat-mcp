@@ -40,6 +40,11 @@ func (d clientDeps) expectSubscribe(chatID string) *gomock.Call {
 }
 
 func (d clientDeps) expectPage(chatID string, limit int, before string, events []express.Event) *gomock.Call {
+	return d.expectRawPage(chatID, limit, before, events)
+}
+
+// expectRawPage — то же, но события заданы как есть, в форме сервера.
+func (d clientDeps) expectRawPage(chatID string, limit int, before string, events any) *gomock.Call {
 	return d.socket.EXPECT().
 		Request(gomock.Any(), "groupchat:"+chatID, "events_history", jsonEq(historyPayload(chatID, limit, before))).
 		Return(mustJSON(map[string]any{"history": events}), nil)
@@ -132,6 +137,42 @@ var _ = Describe("Client.Messages", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(messageTexts(page)).To(Equal([]string{"первое"}))
+		})
+	})
+
+	Context("когда у события payload — объект, а не шифротекст", func() {
+		It("пропускает служебное событие и читает остальные", func(ctx SpecContext) {
+			gomock.InOrder(d.expectSubscribe(testChatID), d.expectRawPage(testChatID, 20, "", []any{
+				map[string]any{
+					"sync_id": "s2", "event_type": "added_to_chat", "group_chat_id": testChatID,
+					"inserted_at": "2026-12-14T09:05:00Z", "payload": map[string]any{"members": []string{senderHUID}},
+				},
+				d.textEvent("s1", "2026-12-14T09:00:00Z", "первое"),
+			}))
+			d.expectSenderKey()
+			d.expectSenderName()
+
+			page, err := d.client().Messages(ctx, testChatID, express.MessagesOptions{})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(messageTexts(page)).To(Equal([]string{"первое"}))
+		})
+
+		It("показывает незашифрованное сообщение как есть", func(ctx SpecContext) {
+			gomock.InOrder(d.expectSubscribe(testChatID), d.expectRawPage(testChatID, 20, "", []any{
+				map[string]any{
+					"sync_id": "s1", "event_type": "message_new", "group_chat_id": testChatID,
+					"sender": senderHUID, "inserted_at": "2026-12-14T09:00:00Z",
+					"payload": map[string]any{"type": "text", "body": "сборка упала"},
+				},
+			}))
+			d.expectSenderName()
+
+			page, err := d.client().Messages(ctx, testChatID, express.MessagesOptions{})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(messageTexts(page)).To(Equal([]string{"сборка упала"}))
+			Expect(page.Messages[0].Sender).To(Equal("Петров Пётр"))
 		})
 	})
 

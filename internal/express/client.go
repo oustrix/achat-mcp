@@ -424,19 +424,37 @@ func threadReplies(ctx context.Context, sock Socket, chatID string) (map[string]
 
 // decrypt opens the message events; one that fails becomes a placeholder.
 func (c *Client) decrypt(ctx context.Context, events []Event) []Message {
-	var messageEvents []Event
+	var messageEvents, sealed []Event
 
 	for _, ev := range events {
-		if ev.EventType == "message_new" && ev.Payload != "" {
+		if ev.EventType != "message_new" {
+			continue
+		}
+
+		switch {
+		case ev.Payload != "":
+			messageEvents = append(messageEvents, ev)
+			sealed = append(sealed, ev)
+		case ev.PlainPayload != nil:
 			messageEvents = append(messageEvents, ev)
 		}
 	}
 
-	senderKeys := c.senderKeys(ctx, messageEvents)
+	senderKeys := c.senderKeys(ctx, sealed)
 	msgs := make([]Message, 0, len(messageEvents))
 
 	for _, ev := range messageEvents {
-		msg, err := DecryptEvent(ev, c.Keys, senderKeys[ev.SenderKeyID])
+		var (
+			msg Message
+			err error
+		)
+
+		if ev.PlainPayload != nil {
+			msg, err = PlainMessage(ev)
+		} else {
+			msg, err = DecryptEvent(ev, c.Keys, senderKeys[ev.SenderKeyID])
+		}
+
 		if err != nil {
 			msg = Message{
 				SyncID:     ev.SyncID,
