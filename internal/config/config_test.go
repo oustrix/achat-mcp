@@ -79,6 +79,13 @@ var _ = Describe("Load", func() {
 		})
 	})
 
+	It("выводит web origin как https://<домен CTS-хоста>", func() {
+		cfg, err := config.Load(env(map[string]string{"ACHAT_HOST": "cts1.example.org"}))
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.WebOrigin()).To(Equal("https://example.org"))
+	})
+
 	It("берёт platform package id из ACHAT_PLATFORM_PACKAGE_ID", func() {
 		cfg, err := config.Load(env(map[string]string{
 			"ACHAT_HOST":                "cts1.example.org",

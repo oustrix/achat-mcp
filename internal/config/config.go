@@ -102,3 +102,8 @@ func domain(host string) string {
 
 	return host
 }
+
+// WebOrigin is the web client origin sent as Origin/Referer.
+func (c Config) WebOrigin() string {
+	return "https://" + domain(c.Host)
+}
