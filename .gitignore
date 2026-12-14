@@ -3,3 +3,4 @@
 credentials.json
 *.test
 *.out
+/.revmux/tasks/
