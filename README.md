@@ -58,4 +58,4 @@ The client starts `achat-mcp serve` and talks to it over stdio. For Claude Code:
     go test ./... -count=1 -race
     golangci-lint run ./...
 
-Design notes and the protocol summary are in `DESIGN.md`; agent guidelines in `AGENTS.md`.
+Agent guidelines and the decisions behind the code are in `AGENTS.md`.
