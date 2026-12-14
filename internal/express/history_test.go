@@ -103,28 +103,28 @@ var _ = Describe("SliceHistory", func() {
 })
 
 var _ = Describe("ParseSince", func() {
-	var moscow *time.Location
+	var tz *time.Location
 
 	BeforeEach(func() {
-		moscow = time.FixedZone("MSK", 3*60*60)
+		tz = time.FixedZone("MSK", 3*60*60)
 	})
 
 	It("понимает дату YYYY-MM-DD как местную полночь", func() {
-		got, err := express.ParseSince("2026-12-14", moscow)
+		got, err := express.ParseSince("2026-12-14", tz)
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeTemporally("==", mustTime("2026-12-13T21:00:00Z")))
 	})
 
 	It("понимает дату-время ISO 8601 с часовым поясом", func() {
-		got, err := express.ParseSince("2026-12-14T12:30:00+03:00", moscow)
+		got, err := express.ParseSince("2026-12-14T12:30:00+03:00", tz)
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeTemporally("==", mustTime("2026-12-14T09:30:00Z")))
 	})
 
 	It("понимает дату-время без пояса как местное", func() {
-		got, err := express.ParseSince("2026-12-14T12:30:00", moscow)
+		got, err := express.ParseSince("2026-12-14T12:30:00", tz)
 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeTemporally("==", mustTime("2026-12-14T09:30:00Z")))
@@ -132,7 +132,7 @@ var _ = Describe("ParseSince", func() {
 
 	Context("когда значение не дата", func() {
 		It("возвращает ErrInvalidSince", func() {
-			_, err := express.ParseSince("вчера", moscow)
+			_, err := express.ParseSince("вчера", tz)
 
 			Expect(err).To(MatchError(express.ErrInvalidSince))
 		})
