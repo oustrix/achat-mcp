@@ -141,7 +141,8 @@ timestamp:<ISO8601>, group_chat_id, body:<text>, ...}`. `bodyAstTree` клиен
   считает все события), список чатов с ФИО, resolve чата по имени, кэш профилей,
   переписывание `@{mention}`, нормализатор (форма §5). Тесты на нарезку — свои
   векторы (порядок событий, границы окна, has_more).
-- **S6. MCP-сервер (stdio).** `internal/mcp` + `cmd/achat-mcp`: один инструмент =
+- **S6. MCP-сервер (stdio).** ✅ `achat-mcp serve`, SDK `modelcontextprotocol/go-sdk`; стартует и без входа (клиент собирается лениво).
+  Исходный план: `internal/mcp` + `cmd/achat-mcp`: один инструмент =
   одна функция, `readOnlyHint`, чистый stdout (логи только в stderr). Инструменты
   из §6. SDK: `github.com/modelcontextprotocol/go-sdk` (или ручной JSON-RPC stdio).
 

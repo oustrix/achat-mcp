@@ -2,6 +2,7 @@
 //
 // Usage:
 //
+//	achat-mcp serve   run the MCP server on stdio (what MCP clients start)
 //	achat-mcp login   register this device by scanning a QR code
 //	achat-mcp probe   check the read path against the server (logs counts only)
 //
@@ -14,16 +15,20 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/mdp/qrterminal/v3"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/oustrix/achat-mcp/internal/auth"
 	"github.com/oustrix/achat-mcp/internal/config"
 	"github.com/oustrix/achat-mcp/internal/express"
+	mcpserver "github.com/oustrix/achat-mcp/internal/mcp"
 )
 
 const (
@@ -31,7 +36,7 @@ const (
 	probeTimeout = 30 * time.Second
 )
 
-const usage = "usage: achat-mcp login|probe"
+const usage = "usage: achat-mcp serve|login|probe"
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -52,10 +57,12 @@ func run(args []string, log *slog.Logger) error {
 		return err
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
 	switch args[0] {
+	case "serve":
+		return serve(ctx, cfg, log)
 	case "login":
 		return login(ctx, cfg, log)
 	case "probe":
@@ -63,6 +70,33 @@ func run(args []string, log *slog.Logger) error {
 	default:
 		return errors.New(usage)
 	}
+}
+
+// serve runs the MCP server on stdin/stdout until the client hangs up.
+// It starts without a login: tools then explain how to log in.
+func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	httpClient := &http.Client{Timeout: httpTimeout}
+	session := newSession(cfg, httpClient)
+
+	reader := &mcpserver.LazyReader{Build: func(ctx context.Context) (mcpserver.Reader, error) {
+		client, err := newClient(ctx, cfg, session, httpClient)
+		if err != nil {
+			return nil, err
+		}
+
+		return client, nil
+	}}
+
+	server := mcpserver.NewServer(mcpserver.Options{Reader: reader, Auth: session})
+
+	log.Info("serving MCP on stdio", "version", mcpserver.Version)
+
+	err := server.Run(ctx, &mcp.StdioTransport{})
+	if errors.Is(err, context.Canceled) {
+		return nil
+	}
+
+	return err
 }
 
 func login(ctx context.Context, cfg config.Config, log *slog.Logger) error {
@@ -101,7 +135,10 @@ func probe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
 	defer cancel()
 
-	client, session, err := newReader(ctx, cfg)
+	httpClient := &http.Client{Timeout: httpTimeout}
+	session := newSession(cfg, httpClient)
+
+	client, err := newClient(ctx, cfg, session, httpClient)
 	if err != nil {
 		return err
 	}

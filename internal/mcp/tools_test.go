@@ -1,0 +1,247 @@
+package mcp_test
+
+import (
+	"errors"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"go.uber.org/mock/gomock"
+
+	"github.com/oustrix/achat-mcp/internal/config"
+	"github.com/oustrix/achat-mcp/internal/express"
+	"github.com/oustrix/achat-mcp/internal/mcp"
+)
+
+var (
+	team = express.Chat{ID: teamID, Name: "Команда", Type: express.ChatGroup, Members: 5}
+	ops  = express.Chat{ID: opsID, Name: "Команда эксплуатации", Type: express.ChatGroup, Members: 9}
+	page = express.Page{Count: 1, HasMore: true, Messages: []express.Item{{SyncID: "s1", Sender: "Петров Пётр", Message: "привет"}}}
+)
+
+var _ = Describe("Сервер", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	It("объявляет пять инструментов, все только для чтения", func(ctx SpecContext) {
+		res, err := d.connect(ctx).ListTools(ctx, nil)
+
+		Expect(err).NotTo(HaveOccurred())
+
+		names := make([]string, 0, len(res.Tools))
+		for _, t := range res.Tools {
+			names = append(names, t.Name)
+			Expect(t.Annotations).NotTo(BeNil(), t.Name)
+			Expect(t.Annotations.ReadOnlyHint).To(BeTrue(), t.Name)
+		}
+
+		Expect(names).To(ConsistOf("chats_list", "chats_find", "messages_list", "thread_read", "status"))
+	})
+})
+
+var _ = Describe("chats_list", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	It("отдаёт чаты и их число", func(ctx SpecContext) {
+		d.reader.EXPECT().Chats(gomock.Any()).Return([]express.Chat{team, ops}, nil)
+
+		var out mcp.ChatsOutput
+		output(d.call(ctx, "chats_list", nil), &out)
+
+		Expect(out).To(Equal(mcp.ChatsOutput{Count: 2, Chats: []express.Chat{team, ops}}))
+	})
+
+	Context("когда чтение не удалось", func() {
+		It("возвращает модели ошибку инструмента", func(ctx SpecContext) {
+			d.reader.EXPECT().Chats(gomock.Any()).Return(nil, errors.New("socket closed"))
+
+			res := d.call(ctx, "chats_list", nil)
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("socket closed"))
+		})
+	})
+
+	Context("когда пользователь не вошёл", func() {
+		It("подсказывает выполнить login", func(ctx SpecContext) {
+			d.reader.EXPECT().Chats(gomock.Any()).Return(nil, config.ErrNotLoggedIn)
+
+			res := d.call(ctx, "chats_list", nil)
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("achat-mcp login"))
+		})
+	})
+})
+
+var _ = Describe("chats_find", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	It("ищет чаты по части имени", func(ctx SpecContext) {
+		d.reader.EXPECT().FindChats(gomock.Any(), "эксплуат").Return([]express.Chat{ops}, nil)
+
+		var out mcp.ChatsOutput
+		output(d.call(ctx, "chats_find", map[string]any{"query": "эксплуат"}), &out)
+
+		Expect(out).To(Equal(mcp.ChatsOutput{Count: 1, Chats: []express.Chat{ops}}))
+	})
+
+	Context("когда запрос пустой", func() {
+		It("отказывает, не читая чаты", func(ctx SpecContext) {
+			res := d.call(ctx, "chats_find", map[string]any{"query": "  "})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("query"))
+		})
+	})
+})
+
+var _ = Describe("messages_list", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	It("находит чат по имени и отдаёт его сообщения", func(ctx SpecContext) {
+		d.reader.EXPECT().ResolveChat(gomock.Any(), "эксплуат").Return(ops, nil)
+		d.reader.EXPECT().Messages(gomock.Any(), opsID, express.MessagesOptions{}).Return(page, nil)
+
+		var out mcp.MessagesOutput
+		output(d.call(ctx, "messages_list", map[string]any{"chat": "эксплуат"}), &out)
+
+		Expect(out).To(Equal(mcp.MessagesOutput{
+			ChatID: opsID, Chat: "Команда эксплуатации", Count: 1, HasMore: true, Messages: page.Messages,
+		}))
+	})
+
+	It("передаёт limit и before_message_id", func(ctx SpecContext) {
+		d.reader.EXPECT().ResolveChat(gomock.Any(), teamID).Return(team, nil)
+		d.reader.EXPECT().
+			Messages(gomock.Any(), teamID, express.MessagesOptions{Limit: 50, BeforeID: "s9"}).
+			Return(page, nil)
+
+		var out mcp.MessagesOutput
+		output(d.call(ctx, "messages_list", map[string]any{
+			"chat": teamID, "limit": 50, "before_message_id": "s9",
+		}), &out)
+
+		Expect(out.Count).To(Equal(1))
+	})
+
+	It("читает дату в since как местную полночь", func(ctx SpecContext) {
+		d.reader.EXPECT().ResolveChat(gomock.Any(), teamID).Return(team, nil)
+		d.reader.EXPECT().
+			Messages(gomock.Any(), teamID, gomock.Cond(func(o express.MessagesOptions) bool {
+				return o.Since.Equal(time.Date(2026, 12, 10, 0, 0, 0, 0, zone))
+			})).
+			Return(page, nil)
+
+		var out mcp.MessagesOutput
+		output(d.call(ctx, "messages_list", map[string]any{"chat": teamID, "since": "2026-12-10"}), &out)
+
+		Expect(out.Count).To(Equal(1))
+	})
+
+	Context("когда since не разобрать", func() {
+		It("отказывает, не читая историю", func(ctx SpecContext) {
+			res := d.call(ctx, "messages_list", map[string]any{"chat": teamID, "since": "вчера"})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("since"))
+		})
+	})
+
+	Context("когда чат не указан", func() {
+		It("отказывает, не читая чаты", func(ctx SpecContext) {
+			res := d.call(ctx, "messages_list", map[string]any{"chat": ""})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("chat"))
+		})
+	})
+
+	Context("когда имени подходят несколько чатов", func() {
+		It("перечисляет их chat_id в ошибке", func(ctx SpecContext) {
+			d.reader.EXPECT().ResolveChat(gomock.Any(), "команда").
+				Return(express.Chat{}, &express.AmbiguousChatError{Query: "команда", Matches: []express.Chat{team, ops}})
+
+			res := d.call(ctx, "messages_list", map[string]any{"chat": "команда"})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(And(ContainSubstring(teamID), ContainSubstring(opsID)))
+		})
+	})
+})
+
+var _ = Describe("thread_read", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	It("читает тред по message_id корневого сообщения", func(ctx SpecContext) {
+		d.reader.EXPECT().Thread(gomock.Any(), threadID, 30).Return(page, nil)
+
+		var out mcp.ThreadOutput
+		output(d.call(ctx, "thread_read", map[string]any{"message_id": threadID, "limit": 30}), &out)
+
+		Expect(out).To(Equal(mcp.ThreadOutput{ThreadID: threadID, Count: 1, HasMore: true, Messages: page.Messages}))
+	})
+
+	Context("когда message_id не указан", func() {
+		It("отказывает, не читая тред", func(ctx SpecContext) {
+			res := d.call(ctx, "thread_read", map[string]any{"message_id": ""})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("message_id"))
+		})
+	})
+})
+
+var _ = Describe("status", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	It("сообщает пользователя и срок действия токена", func(ctx SpecContext) {
+		expires := time.Date(2026, 12, 14, 16, 0, 0, 0, time.UTC)
+		d.auth.EXPECT().Credentials(gomock.Any()).
+			Return(config.Credentials{UserHUID: selfHUID, AccessToken: "secret", TokenExpiresAt: expires}, nil)
+
+		res := d.call(ctx, "status", nil)
+
+		var out mcp.StatusOutput
+		output(res, &out)
+		Expect(out).To(Equal(mcp.StatusOutput{
+			LoggedIn: true, UserHUID: selfHUID, TokenExpiresAt: "2026-12-14T21:00:00+05:00",
+		}))
+		Expect(errorText(res)).NotTo(ContainSubstring("secret"))
+	})
+
+	Context("когда пользователь не вошёл", func() {
+		It("сообщает это и подсказывает выполнить login", func(ctx SpecContext) {
+			d.auth.EXPECT().Credentials(gomock.Any()).Return(config.Credentials{}, config.ErrNotLoggedIn)
+
+			var out mcp.StatusOutput
+			output(d.call(ctx, "status", nil), &out)
+
+			Expect(out.LoggedIn).To(BeFalse())
+			Expect(out.Error).To(ContainSubstring("achat-mcp login"))
+		})
+	})
+})
