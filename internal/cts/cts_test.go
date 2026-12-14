@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -274,6 +275,23 @@ var _ = Describe("Dialer", func() {
 
 		Expect(srv.seenTokens()).To(Equal([]string{"good"}))
 		Expect(srv.keyIDs).To(Equal([]string{"cts-key-1"}))
+	})
+
+	It("подключается через свой HTTP-клиент", func(ctx SpecContext) {
+		var d net.Dialer
+		addr := srv.srv.Listener.Addr().String()
+		dialer.BaseURL = "ws://achat.invalid"
+		dialer.HTTP = &http.Client{Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return d.DialContext(ctx, network, addr)
+			},
+		}}
+		tokens.EXPECT().Credentials(gomock.Any()).Return(credsWith("good"), nil)
+
+		sock, err := dialer.Dial(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sock.Close()).To(Succeed())
 	})
 
 	Context("когда сокет уже открыт", func() {

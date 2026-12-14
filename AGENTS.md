@@ -14,6 +14,8 @@ Read-only MCP server (stdio) for the eXpress messenger. Design, protocol notes a
 - stdout carries only MCP frames; every log goes to stderr.
 - Never print secrets; when checking credentials report only which fields are set.
 - Errors must not quote response bodies of successful requests: they may carry tokens or keys.
+- Every request goes through `netx.Direct`: MCP clients start the server with `HTTP(S)_PROXY`
+  set, and that proxy can time out the TLS handshake to the messenger.
 - No corporate information in the repo (except the approved name, CTS host and package id defaults);
   grep the staged diff for company terms before each commit.
 - Commit locally only; never push.

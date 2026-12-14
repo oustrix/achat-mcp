@@ -28,6 +28,7 @@ import (
 	"github.com/oustrix/achat-mcp/internal/config"
 	"github.com/oustrix/achat-mcp/internal/express"
 	mcpserver "github.com/oustrix/achat-mcp/internal/mcp"
+	"github.com/oustrix/achat-mcp/internal/netx"
 )
 
 const (
@@ -103,6 +104,7 @@ func login(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 
 	qr := &auth.QRLogin{
 		Config: cfg,
+		HTTP:   netx.Direct(0), // the QR long-poll waits for the scan; loginTimeout bounds it
 		Log:    log,
 		ShowQR: func(payload string) error {
 			fmt.Fprintln(os.Stderr, "Scan this QR code with the eXpress mobile app:")

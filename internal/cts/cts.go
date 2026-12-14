@@ -149,6 +149,8 @@ type Dialer struct {
 	Tokens  Tokens
 	// HeartbeatInterval defaults to the ws package default.
 	HeartbeatInterval time.Duration
+	// HTTP makes the socket handshake; nil means http.DefaultClient.
+	HTTP *http.Client
 
 	once sync.Once
 	slot chan struct{}
@@ -220,6 +222,7 @@ func (d *Dialer) dial(ctx context.Context, creds config.Credentials) (express.So
 		Token:             creds.AccessToken,
 		KeyID:             creds.CTS.KeyID,
 		HeartbeatInterval: d.HeartbeatInterval,
+		HTTPClient:        d.HTTP,
 	})
 	if err != nil {
 		return nil, err

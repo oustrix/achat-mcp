@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/oustrix/achat-mcp/internal/auth"
@@ -11,14 +10,15 @@ import (
 	"github.com/oustrix/achat-mcp/internal/crypto"
 	"github.com/oustrix/achat-mcp/internal/cts"
 	"github.com/oustrix/achat-mcp/internal/express"
+	"github.com/oustrix/achat-mcp/internal/netx"
 )
 
 const httpTimeout = 30 * time.Second
 
 // newSession serves the stored credentials and refreshes the token; its HTTP
-// client is shared by everything built on it.
+// client, direct and without proxies, is shared by everything built on it.
 func newSession(cfg config.Config) *auth.Session {
-	return &auth.Session{Config: cfg, Store: config.NewStore(cfg.StateDir), HTTP: &http.Client{Timeout: httpTimeout}}
+	return &auth.Session{Config: cfg, Store: config.NewStore(cfg.StateDir), HTTP: netx.Direct(httpTimeout)}
 }
 
 // newClient builds the read-only client from the stored credentials.
@@ -33,7 +33,7 @@ func newClient(ctx context.Context, cfg config.Config, session *auth.Session) (*
 	}
 
 	return &express.Client{
-		Dialer: &cts.Dialer{BaseURL: "wss://" + cfg.Host, Origin: cfg.WebOrigin(), Tokens: session},
+		Dialer: &cts.Dialer{BaseURL: "wss://" + cfg.Host, Origin: cfg.WebOrigin(), Tokens: session, HTTP: session.HTTP},
 		API:    &cts.API{BaseURL: cfg.BaseURL(), Origin: cfg.WebOrigin(), Tokens: session, HTTP: session.HTTP},
 		Keys: express.Keys{
 			CTSKeyID:   creds.CTS.KeyID,

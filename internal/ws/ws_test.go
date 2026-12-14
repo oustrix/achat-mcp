@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/http"
 	"sync"
 	"time"
 
@@ -261,5 +263,30 @@ var _ = Describe("Conn", func() {
 		dial(ctx, opts)
 
 		Eventually(f.events).Should(ContainElement("phoenix/heartbeat"))
+	})
+})
+
+// via — HTTP-клиент, который любой адрес соединяет с addr: так видно, что
+// подключение шло через переданный клиент.
+func via(addr string) *http.Client {
+	var d net.Dialer
+
+	return &http.Client{Transport: &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return d.DialContext(ctx, network, addr)
+		},
+	}}
+}
+
+var _ = Describe("Dial с HTTPClient", func() {
+	It("подключается через переданный HTTP-клиент", func(ctx SpecContext) {
+		f := newFakeServer()
+		opts := options(f)
+		opts.BaseURL = "ws://achat.invalid"
+		opts.HTTPClient = via(f.srv.Listener.Addr().String())
+
+		c := dial(ctx, opts)
+
+		Expect(c).NotTo(BeNil())
 	})
 })

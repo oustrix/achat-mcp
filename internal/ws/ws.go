@@ -62,6 +62,8 @@ type Options struct {
 	KeyID string
 	// HeartbeatInterval defaults to DefaultHeartbeatInterval.
 	HeartbeatInterval time.Duration
+	// HTTPClient makes the handshake; nil means http.DefaultClient.
+	HTTPClient *http.Client
 }
 
 // Conn is an authenticated socket. It is safe for concurrent use.
@@ -100,7 +102,7 @@ func Dial(ctx context.Context, opts Options) (*Conn, error) {
 	header.Set("Origin", opts.Origin)
 	header.Set("User-Agent", userAgent)
 
-	wsConn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: header}) //nolint:bodyclose // closed by the library
+	wsConn, _, err := websocket.Dial(ctx, u, &websocket.DialOptions{HTTPHeader: header, HTTPClient: opts.HTTPClient}) //nolint:bodyclose // closed by the library
 	if err != nil {
 		return nil, fmt.Errorf("ws: dial: %w", err)
 	}
