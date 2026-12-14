@@ -55,6 +55,24 @@ var _ = Describe("Client.Chats", func() {
 		Expect(chats[0].Type).To(Equal(express.ChatChannel))
 	})
 
+	It("пропускает служебные чаты, которые нельзя читать", func(ctx SpecContext) {
+		d.expectSocket()
+		d.expectChatList(
+			chat(teamID, "Команда", "group_chat"),
+			chat(otherChatID, "Общий", "global"),
+			chat(opsID, "Звонок", "voex_call"),
+			chat(notesID, "Заметки", "notes"),
+		)
+
+		chats, err := d.client().Chats(ctx)
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(chats).To(Equal([]express.Chat{
+			{ID: teamID, Name: "Команда", Type: express.ChatGroup},
+			{ID: notesID, Name: "Заметки", Type: express.ChatNotes},
+		}))
+	})
+
 	Context("когда профили не удалось получить", func() {
 		It("оставляет у личного чата имя от сервера", func(ctx SpecContext) {
 			d.expectSocket()

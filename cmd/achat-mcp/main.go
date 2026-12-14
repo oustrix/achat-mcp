@@ -124,7 +124,7 @@ func probe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	}
 
 	log.Info("chats ok", "total", len(chats), "dm", byType[express.ChatDM],
-		"group", byType[express.ChatGroup], "channel", byType[express.ChatChannel])
+		"group", byType[express.ChatGroup], "channel", byType[express.ChatChannel], "notes", byType[express.ChatNotes])
 
 	if len(chats) == 0 {
 		return nil

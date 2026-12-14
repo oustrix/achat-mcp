@@ -44,6 +44,7 @@ const (
 	ChatDM      ChatType = "dm"
 	ChatGroup   ChatType = "group"
 	ChatChannel ChatType = "channel"
+	ChatNotes   ChatType = "notes"
 )
 
 // Chat is one chat of the user.
@@ -180,6 +181,10 @@ func (c *Client) Chats(ctx context.Context) ([]Chat, error) {
 	chats := make([]Chat, 0, len(resp.ChatList))
 
 	for _, ch := range resp.ChatList {
+		if !readable(ch.Type) {
+			continue
+		}
+
 		chat := Chat{ID: ch.ID, Name: ch.Name, Type: chatType(ch.Type), Members: ch.Members}
 
 		if ch.Type == "chat" {
@@ -202,6 +207,17 @@ func (c *Client) otherMember(ch wireChat) string {
 	}
 
 	return ""
+}
+
+// readable reports whether a chat of the server's type t holds messages.
+// Other types (like "global" or "voex_call") answer "unmatched topic".
+func readable(t string) bool {
+	switch t {
+	case "chat", "group_chat", "channel", "notes":
+		return true
+	default:
+		return false
+	}
 }
 
 func chatType(t string) ChatType {
@@ -344,9 +360,9 @@ func (c *Client) read(ctx context.Context, chatID string, limit int, beforeID st
 func history(ctx context.Context, sock Socket, chatID string, limit int, beforeID string) ([]Event, error) {
 	topic := "groupchat:" + chatID
 
-	if _, err := sock.Request(ctx, topic, "subscribe_to_chat_activities", map[string]any{"group_chat_id": chatID}); err != nil {
-		return nil, fmt.Errorf("express: subscribe to %s: %w", chatID, err)
-	}
+	// The web client subscribes before reading, but the server may refuse with
+	// "unmatched topic" and still serve the history: a refusal is not fatal.
+	_, _ = sock.Request(ctx, topic, "subscribe_to_chat_activities", map[string]any{"group_chat_id": chatID})
 
 	payload := map[string]any{
 		"direction":               "backward",

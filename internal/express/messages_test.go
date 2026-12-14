@@ -2,6 +2,7 @@ package express_test
 
 import (
 	"encoding/base64"
+	"errors"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -112,6 +113,29 @@ var _ = Describe("Client.Messages", func() {
 		Expect(page.Messages[0].SenderHUID).To(Equal(senderHUID))
 		Expect(page.Messages[0].SyncID).To(Equal("s1"))
 		Expect(page.Count).To(Equal(2))
+	})
+
+	Context("когда сервер отказал в подписке на чат", func() {
+		It("всё равно читает историю", func(ctx SpecContext) {
+			topic := "groupchat:" + testChatID
+			gomock.InOrder(
+				d.socket.EXPECT().
+					Request(gomock.Any(), topic, "subscribe_to_chat_activities", gomock.Any()).
+					Return(nil, errors.New(`subscribe_to_chat_activities replied error: {"reason":"unmatched topic"}`)),
+				d.socket.EXPECT().
+					Request(gomock.Any(), topic, "events_history", jsonEq(historyPayload(testChatID, 20, ""))).
+					Return(mustJSON(map[string]any{"history": []express.Event{
+						d.textEvent("s1", "2026-12-14T09:00:00Z", "первое"),
+					}}), nil),
+			)
+			d.expectSenderKey()
+			d.expectSenderName()
+
+			page, err := d.client().Messages(ctx, testChatID, express.MessagesOptions{})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(messageTexts(page)).To(Equal([]string{"первое"}))
+		})
 	})
 
 	It("ставит время в UTC и местное время", func(ctx SpecContext) {
