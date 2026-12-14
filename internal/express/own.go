@@ -152,8 +152,12 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 
 		res.Scanned++
 
-		if err != nil || !complete {
-			res.Incomplete = append(res.Incomplete, src.label())
+		switch {
+		case err != nil:
+			res.Incomplete = append(res.Incomplete, fmt.Sprintf("%s (%v)", src.label(), err))
+		case !complete:
+			res.Incomplete = append(res.Incomplete,
+				fmt.Sprintf("%s (more than %d events in the period; older ones not read)", src.label(), ownMaxPages*maxLimit))
 		}
 
 		for _, ev := range found {

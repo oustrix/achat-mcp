@@ -325,7 +325,7 @@ var _ = Describe("Client.OwnMessages", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ownTexts(res)).To(Equal([]string{"моё"}))
-			Expect(res.Incomplete).To(ConsistOf(ContainSubstring("Команда")))
+			Expect(res.Incomplete).To(ConsistOf(And(ContainSubstring("Команда"), ContainSubstring("timeout"))))
 		})
 	})
 
@@ -391,7 +391,7 @@ var _ = Describe("Client.OwnMessages", func() {
 
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.Messages).To(BeEmpty())
-			Expect(res.Incomplete).To(ConsistOf(ContainSubstring("Команда")))
+			Expect(res.Incomplete).To(ConsistOf(And(ContainSubstring("Команда"), ContainSubstring("2000 events"))))
 		})
 	})
 
