@@ -38,9 +38,13 @@ eXpress (on-premise инсталляции; CTS-хост задаётся кон
 аккаунта он уже есть** — это вытеснит общий ключ и СЛОМАЕТ расшифровку на всех
 устройствах и у собеседников. QR-handshake отдаёт готовый общий ключ в
 `registration_data` (поля `cts_priv_key_body` + `cts_pub_key_id`) — его и
-переиспользуем. Минтить cts-ключ разрешено ТОЛЬКО если у аккаунта в KDC ключа нет
-вовсе (реально первое устройство). Guard уже есть в `qr-login.ts` —
-`fetchCurrentAccountCtsKey`: если ключ есть, а у нас его нет → ошибка, не минтить.
+переиспользуем.
+
+**Реализовано строже референса:** `internal/auth` НИКОГДА не создаёт и не
+публикует cts-ключ (и rts-ключ тоже — телефон отдаёт и его, значит он общий).
+Если в `registration_data` нет обоих ключей — `ErrNoSharedKeys` до любых
+подтверждений и записей в KDC. (Guard референса `fetchCurrentAccountCtsKey`
+небезопасен: при сетевой ошибке он возвращает `null`, и CLI минтит новый ключ.)
 
 Ещё: **одно WS-соединение на key_id** — сервер убивает старый сокет при новом с тем
 же key_id. Поэтому читаем короткими одноразовыми соединениями (как `ws-request.ts`),
@@ -126,8 +130,8 @@ timestamp:<ISO8601>, group_chat_id, body:<text>, ...}`. `bodyAstTree` клиен
 - **S3. QR-логин.** `internal/auth`: `buildQrMaterial` → long-poll ETS
   (`/api/v1/authentication/qr/mobile_to_web/request`, подпись `signQrRequest`) →
   6 шагов (`register_confirm/qr` на ETS и CTS; `ad_integration/token`; регистрация
-  ed25519 в KDC + `kdc/start`; apigw activation). **С guard'ом против перечеканки
-  cts.** QR печатать в stderr (stdout держать чистым для MCP).
+  ed25519 в KDC + `kdc/start`; apigw activation). **cts/rts-ключи — только из
+  QR, никогда не минтим.** Запуск: `achat-mcp login`. QR печатать в stderr (stdout держать чистым для MCP).
 - **S4. WS-клиент (Phoenix).** `internal/ws`: одноразовое соединение
   (authenticate + heartbeat), запросы `events_history`, `chat_list`, `chat_info`,
   `thread_list`, `thread_info`. Готовый пакет WS — напр. `nhooyr/websocket` или
