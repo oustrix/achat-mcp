@@ -26,7 +26,18 @@ type Options struct {
 	Location *time.Location
 	// Now is the current time; nil means time.Now.
 	Now func() time.Time
+	// CallTimeout bounds a reading tool call; zero means DefaultCallTimeout.
+	CallTimeout time.Duration
+	// OwnCallTimeout bounds my_messages; zero means DefaultOwnCallTimeout.
+	OwnCallTimeout time.Duration
 }
+
+// Default tool call timeouts: a server that stops answering must not hold
+// the socket slot (see cts.Dialer) for every later call.
+const (
+	DefaultCallTimeout    = 2 * time.Minute
+	DefaultOwnCallTimeout = 10 * time.Minute
+)
 
 // maxOwnDays bounds my_messages: it reads every active chat's history back to
 // since. The jsonschema tag of OwnInput.Since repeats it.
@@ -145,6 +156,9 @@ func (t tools) reader(ctx context.Context) (Reader, error) {
 }
 
 func (t tools) chatsList(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, ChatsOutput, error) {
+	ctx, cancel := context.WithTimeout(ctx, t.timeout(t.opts.CallTimeout, DefaultCallTimeout))
+	defer cancel()
+
 	r, err := t.reader(ctx)
 	if err != nil {
 		return nil, ChatsOutput{}, err
@@ -163,6 +177,9 @@ func (t tools) chatsFind(ctx context.Context, _ *mcp.CallToolRequest, in FindInp
 	if query == "" {
 		return nil, ChatsOutput{}, errors.New("query is required")
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, t.timeout(t.opts.CallTimeout, DefaultCallTimeout))
+	defer cancel()
 
 	r, err := t.reader(ctx)
 	if err != nil {
@@ -194,6 +211,9 @@ func (t tools) messagesList(ctx context.Context, _ *mcp.CallToolRequest, in Mess
 		opts.Since = since
 	}
 
+	ctx, cancel := context.WithTimeout(ctx, t.timeout(t.opts.CallTimeout, DefaultCallTimeout))
+	defer cancel()
+
 	r, err := t.reader(ctx)
 	if err != nil {
 		return nil, MessagesOutput{}, err
@@ -219,6 +239,9 @@ func (t tools) threadRead(ctx context.Context, _ *mcp.CallToolRequest, in Thread
 	if id == "" {
 		return nil, ThreadOutput{}, errors.New("message_id is required: the sync_id of the message that started the thread")
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, t.timeout(t.opts.CallTimeout, DefaultCallTimeout))
+	defer cancel()
 
 	r, err := t.reader(ctx)
 	if err != nil {
@@ -249,6 +272,9 @@ func (t tools) myMessages(ctx context.Context, _ *mcp.CallToolRequest, in OwnInp
 		return nil, OwnOutput{}, fmt.Errorf(
 			"since: the period is limited to %d days; read older history per chat with messages_list", maxOwnDays)
 	}
+
+	ctx, cancel := context.WithTimeout(ctx, t.timeout(t.opts.OwnCallTimeout, DefaultOwnCallTimeout))
+	defer cancel()
 
 	r, err := t.reader(ctx)
 	if err != nil {
@@ -291,6 +317,15 @@ func (t tools) parseSince(raw string) (time.Time, error) {
 	}
 
 	return since, nil
+}
+
+// timeout picks the configured bound, or the default when it is zero.
+func (t tools) timeout(configured, fallback time.Duration) time.Duration {
+	if configured > 0 {
+		return configured
+	}
+
+	return fallback
 }
 
 func (t tools) now() time.Time {

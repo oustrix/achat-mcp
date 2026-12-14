@@ -13,7 +13,10 @@ type Socket interface {
 	Close() error
 }
 
-// Dialer opens a short-lived socket for one read.
+// Dialer opens a short-lived socket for one read. The caller closes it when
+// done: an implementation may keep one socket open at a time (the server drops
+// older sockets per key id), so a later Dial waits for that Close, and a Dial
+// made while holding a socket would wait forever.
 type Dialer interface {
 	Dial(ctx context.Context) (Socket, error)
 }

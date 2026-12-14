@@ -30,6 +30,8 @@ var now = time.Date(2026, 12, 14, 12, 0, 0, 0, zone)
 type deps struct {
 	reader *mocks.MockReader
 	auth   *mocks.MockAuth
+	// timeouts, если заданы, ограничивают вызовы инструментов.
+	callTimeout, ownTimeout time.Duration
 }
 
 func newDeps() deps {
@@ -54,7 +56,10 @@ func (d deps) connect(ctx context.Context) *sdk.ClientSession {
 func (d deps) connectWith(ctx context.Context, readers mcp.Builder) *sdk.ClientSession {
 	GinkgoHelper()
 
-	server := mcp.NewServer(mcp.Options{Readers: readers, Auth: d.auth, Location: zone, Now: func() time.Time { return now }})
+	server := mcp.NewServer(mcp.Options{
+		Readers: readers, Auth: d.auth, Location: zone, Now: func() time.Time { return now },
+		CallTimeout: d.callTimeout, OwnCallTimeout: d.ownTimeout,
+	})
 	serverT, clientT := sdk.NewInMemoryTransports()
 
 	ss, err := server.Connect(ctx, serverT, nil)

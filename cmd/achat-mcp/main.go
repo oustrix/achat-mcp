@@ -76,7 +76,7 @@ func run(args []string, log *slog.Logger) error {
 func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	session := newSession(cfg)
 
-	readers := &mcpserver.Memo{Builder: mcpserver.BuilderFunc(func(ctx context.Context) (mcpserver.Reader, error) {
+	readers := &mcpserver.Memo{Auth: session, Builder: mcpserver.BuilderFunc(func(ctx context.Context) (mcpserver.Reader, error) {
 		client, err := newClient(ctx, cfg, session)
 		if err != nil {
 			return nil, err // not a typed nil in the interface

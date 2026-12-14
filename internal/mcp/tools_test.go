@@ -1,6 +1,7 @@
 package mcp_test
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -340,6 +341,56 @@ var _ = Describe("my_messages", func() {
 			output(d.call(ctx, "my_messages", map[string]any{"since": "2026-11-14T12:00:00+05:00"}), &out)
 
 			Expect(out.Count).To(Equal(1))
+		})
+	})
+})
+
+// untilDone ждёт отмены контекста, как зависший запрос к серверу.
+func untilDone[T any](ctx context.Context) (T, error) {
+	<-ctx.Done()
+
+	var zero T
+
+	return zero, ctx.Err()
+}
+
+var _ = Describe("Тайм-аут вызова", func() {
+	var d deps
+
+	BeforeEach(func() {
+		d = newDeps()
+	})
+
+	Context("когда сервер не отвечает на чтение", func() {
+		It("обрывает вызов по тайм-ауту", func(ctx SpecContext) {
+			d.callTimeout = 50 * time.Millisecond
+			d.reader.EXPECT().Chats(gomock.Any()).DoAndReturn(untilDone[[]express.Chat])
+
+			res := d.call(ctx, "chats_list", nil)
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("deadline"))
+		})
+	})
+
+	Context("когда my_messages читает дольше обычного тайм-аута", func() {
+		It("ограничивает его своим, более длинным тайм-аутом", func(ctx SpecContext) {
+			d.callTimeout = 10 * time.Millisecond
+			d.ownTimeout = 5 * time.Second
+			var left time.Duration
+			d.reader.EXPECT().OwnMessages(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, _ express.OwnOptions) (express.OwnResult, error) {
+					if deadline, ok := ctx.Deadline(); ok {
+						left = time.Until(deadline)
+					}
+
+					return express.OwnResult{}, nil
+				})
+
+			var out mcp.OwnOutput
+			output(d.call(ctx, "my_messages", map[string]any{"since": "2026-12-07"}), &out)
+
+			Expect(left).To(BeNumerically(">", time.Second))
 		})
 	})
 })
