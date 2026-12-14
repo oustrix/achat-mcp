@@ -1,12 +1,11 @@
 // Package config loads the server settings from the environment and stores
 // credentials on disk.
 //
-// Nothing installation-specific is built in: the CTS host and the platform
-// package id come only from the environment.
+// The CTS host and the platform package id default to the A-Chat installation;
+// the environment overrides them.
 package config
 
 import (
-	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -22,13 +21,16 @@ const (
 	EnvStateDir          = "ACHAT_STATE_DIR"
 )
 
+// Defaults for the A-Chat installation.
+const (
+	DefaultHost              = "cts1.achat24.ru"
+	DefaultPlatformPackageID = "com.pyligrim.alphach"
+)
+
 const (
 	defaultLocale = "ru"
 	stateDirName  = "achat-mcp"
 )
-
-// ErrNoHost means the CTS host is not configured.
-var ErrNoHost = errors.New("config: " + EnvHost + " is not set")
 
 // Config is the server configuration.
 type Config struct {
@@ -36,7 +38,7 @@ type Config struct {
 	Host string
 	// ETSHost is an explicit ETS host or URL; empty means ets.<domain of Host>.
 	ETSHost string
-	// PlatformPackageID is sent by the QR login; it has no default.
+	// PlatformPackageID is sent by the QR login.
 	PlatformPackageID string
 	Locale            string
 	// StateDir holds the credentials file.
@@ -56,7 +58,11 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	if cfg.Host == "" {
-		return Config{}, ErrNoHost
+		cfg.Host = DefaultHost
+	}
+
+	if cfg.PlatformPackageID == "" {
+		cfg.PlatformPackageID = DefaultPlatformPackageID
 	}
 
 	if cfg.Locale == "" {

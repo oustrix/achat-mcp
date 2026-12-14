@@ -30,10 +30,12 @@ var _ = Describe("Load", func() {
 	})
 
 	Context("когда ACHAT_HOST не задан", func() {
-		It("возвращает ErrNoHost", func() {
-			_, err := config.Load(env(nil))
+		It("использует хост по умолчанию cts1.achat24.ru", func() {
+			cfg, err := config.Load(env(nil))
 
-			Expect(err).To(MatchError(config.ErrNoHost))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.BaseURL()).To(Equal("https://cts1.achat24.ru"))
+			Expect(cfg.ETSBaseURL()).To(Equal("https://ets.achat24.ru"))
 		})
 	})
 
@@ -97,11 +99,11 @@ var _ = Describe("Load", func() {
 	})
 
 	Context("когда ACHAT_PLATFORM_PACKAGE_ID не задан", func() {
-		It("оставляет его пустым, без значения по умолчанию", func() {
-			cfg, err := config.Load(env(map[string]string{"ACHAT_HOST": "cts1.example.org"}))
+		It("использует package id по умолчанию", func() {
+			cfg, err := config.Load(env(nil))
 
 			Expect(err).NotTo(HaveOccurred())
-			Expect(cfg.PlatformPackageID).To(BeEmpty())
+			Expect(cfg.PlatformPackageID).To(Equal("com.pyligrim.alphach"))
 		})
 	})
 
