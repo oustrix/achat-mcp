@@ -26,6 +26,8 @@ type refreshServer struct {
 	srv    *httptest.Server
 	calls  atomic.Int32
 	status int
+	// raw, если задан, уходит вместо обычного ответа.
+	raw string
 }
 
 func newRefreshServer() *refreshServer {
@@ -54,6 +56,12 @@ func newRefreshServer() *refreshServer {
 		}
 
 		w.Header().Set("Content-Type", "application/json")
+
+		if r.raw != "" {
+			_, _ = w.Write([]byte(r.raw))
+			return
+		}
+
 		Expect(json.NewEncoder(w).Encode(map[string]any{"result": map[string]any{
 			"cts_access_token": "new-access",
 			"refresh_token":    "new-refresh",
@@ -161,6 +169,18 @@ var _ = Describe("Session", func() {
 				_, err := session.Refresh(ctx)
 
 				Expect(err).To(MatchError(auth.ErrRefreshFailed))
+			})
+		})
+
+		Context("когда ответ сервера не разобрать", func() {
+			It("не кладёт тело ответа с токенами в ошибку", func(ctx SpecContext) {
+				srv.raw = `{"result":{"cts_access_token":"leaked-access","refresh_token":"leaked-refresh","expires_in":"7200"}}`
+				Expect(store.Save(storedCredentials(sessionNow.Add(time.Hour)))).To(Succeed())
+
+				_, err := session.Refresh(ctx)
+
+				Expect(err).To(MatchError(auth.ErrRefreshFailed))
+				Expect(err.Error()).NotTo(ContainSubstring("leaked"))
 			})
 		})
 

@@ -94,8 +94,9 @@ func decodeResult(data []byte, out any) error {
 		data = envelope.Result
 	}
 
+	// The body is left out: a successful response may carry tokens or keys.
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("decode response: %w: %s", err, snippet(data))
+		return fmt.Errorf("decode response: %w", err)
 	}
 
 	return nil

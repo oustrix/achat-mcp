@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/oustrix/achat-mcp/internal/config"
@@ -121,8 +122,9 @@ func (a *API) send(ctx context.Context, method, path string, body []byte, out an
 		data = envelope.Result
 	}
 
+	// The body is left out: a successful response may carry personal data.
 	if err := json.Unmarshal(data, out); err != nil {
-		return fmt.Errorf("cts: %s %s: decode: %w: %s", method, path, err, snippet(data))
+		return fmt.Errorf("cts: %s %s: decode: %w", method, path, err)
 	}
 
 	return nil
@@ -137,6 +139,9 @@ func snippet(b []byte) string {
 }
 
 // Dialer opens authenticated user sockets. It implements express.Dialer.
+//
+// One socket is open at a time: the server closes the older socket when a new
+// one opens with the same key id, so concurrent reads wait for each other.
 type Dialer struct {
 	// BaseURL is e.g. wss://cts1.example.org.
 	BaseURL string
@@ -144,10 +149,34 @@ type Dialer struct {
 	Tokens  Tokens
 	// HeartbeatInterval defaults to the ws package default.
 	HeartbeatInterval time.Duration
+
+	once sync.Once
+	slot chan struct{}
 }
 
-// Dial opens a socket, refreshing the token once if the server rejects it.
+// Dial waits until no other socket of this Dialer is open, then opens one,
+// refreshing the token once if the server rejects it. Closing the socket
+// lets the next Dial through.
 func (d *Dialer) Dial(ctx context.Context) (express.Socket, error) {
+	d.once.Do(func() { d.slot = make(chan struct{}, 1) })
+
+	select {
+	case d.slot <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+
+	sock, err := d.open(ctx)
+	if err != nil {
+		<-d.slot
+
+		return nil, err
+	}
+
+	return &slotSocket{Socket: sock, release: func() { <-d.slot }}, nil
+}
+
+func (d *Dialer) open(ctx context.Context) (express.Socket, error) {
 	creds, err := d.Tokens.Credentials(ctx)
 	if err != nil {
 		return nil, err
@@ -163,6 +192,21 @@ func (d *Dialer) Dial(ctx context.Context) (express.Socket, error) {
 	}
 
 	return d.dial(ctx, creds)
+}
+
+// slotSocket frees the Dialer's slot when it is closed, once.
+type slotSocket struct {
+	express.Socket
+
+	once    sync.Once
+	release func()
+}
+
+func (s *slotSocket) Close() error {
+	err := s.Socket.Close()
+	s.once.Do(s.release)
+
+	return err
 }
 
 func (d *Dialer) dial(ctx context.Context, creds config.Credentials) (express.Socket, error) {

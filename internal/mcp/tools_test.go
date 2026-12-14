@@ -308,6 +308,30 @@ var _ = Describe("my_messages", func() {
 		})
 	})
 
+	Context("когда since — дата ровно 30 дней назад", func() {
+		It("читает с полуночи этой даты", func(ctx SpecContext) {
+			d.reader.EXPECT().
+				OwnMessages(gomock.Any(), gomock.Cond(func(o express.OwnOptions) bool {
+					return o.Since.Equal(time.Date(2026, 11, 14, 0, 0, 0, 0, zone))
+				})).
+				Return(mine, nil)
+
+			var out mcp.OwnOutput
+			output(d.call(ctx, "my_messages", map[string]any{"since": "2026-11-14"}), &out)
+
+			Expect(out.Count).To(Equal(1))
+		})
+	})
+
+	Context("когда since на секунду раньше полуночи 30 дней назад", func() {
+		It("отказывает, ничего не читая", func(ctx SpecContext) {
+			res := d.call(ctx, "my_messages", map[string]any{"since": "2026-11-13T23:59:59+05:00"})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("30 days"))
+		})
+	})
+
 	Context("когда начало периода ровно 30 дней назад", func() {
 		It("читает", func(ctx SpecContext) {
 			d.reader.EXPECT().OwnMessages(gomock.Any(), gomock.Any()).Return(mine, nil)

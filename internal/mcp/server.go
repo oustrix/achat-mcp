@@ -243,7 +243,9 @@ func (t tools) myMessages(ctx context.Context, _ *mcp.CallToolRequest, in OwnInp
 		return nil, OwnOutput{}, err
 	}
 
-	if since.Before(t.now().AddDate(0, 0, -maxOwnDays)) {
+	// The bound is local midnight maxOwnDays ago, so that date itself is allowed.
+	y, m, d := t.now().In(t.location()).AddDate(0, 0, -maxOwnDays).Date()
+	if since.Before(time.Date(y, m, d, 0, 0, 0, 0, t.location())) {
 		return nil, OwnOutput{}, fmt.Errorf(
 			"since: the period is limited to %d days; read older history per chat with messages_list", maxOwnDays)
 	}

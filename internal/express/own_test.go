@@ -125,6 +125,55 @@ var _ = Describe("Client.OwnMessages", func() {
 		Expect(res.Incomplete).To(BeEmpty())
 	})
 
+	It("ставит сообщения одной секунды по их точному времени", func(ctx SpecContext) {
+		d.expectSocket()
+		d.expectChatList(activeChat(teamID, "Команда", recent))
+		d.expectThreadList(nil)
+		d.expectPages(teamID, []express.Event{
+			d.ownIn(teamID, "s2", "2026-12-14T09:00:00.900000Z", "подпись"),
+			d.ownIn(teamID, "s1", "2026-12-14T09:00:00.100000Z", "файл"),
+		})
+		d.expectSelfName()
+
+		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ownTexts(res)).To(Equal([]string{"файл", "подпись"}))
+	})
+
+	It("сохраняет порядок сервера для сообщений с одинаковым временем", func(ctx SpecContext) {
+		d.expectSocket()
+		d.expectChatList(activeChat(teamID, "Команда", recent))
+		d.expectThreadList(nil)
+		d.expectPages(teamID, []express.Event{
+			d.ownIn(teamID, "s2", "2026-12-14T09:00:00.500000Z", "второе"),
+			d.ownIn(teamID, "s1", "2026-12-14T09:00:00.500000Z", "первое"),
+		})
+		d.expectSelfName()
+
+		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ownTexts(res)).To(Equal([]string{"первое", "второе"}))
+	})
+
+	It("упорядочивает сообщения разных чатов между собой", func(ctx SpecContext) {
+		d.expectSocket()
+		d.expectChatList(activeChat(teamID, "Команда", recent), activeChat(opsID, "Эксплуатация", recent))
+		d.expectThreadList(nil)
+		d.expectPages(teamID, []express.Event{
+			d.ownIn(teamID, "t3", "2026-12-14T09:00:03Z", "третье"),
+			d.ownIn(teamID, "t1", "2026-12-14T09:00:01Z", "первое"),
+		})
+		d.expectPages(opsID, []express.Event{d.ownIn(opsID, "o2", "2026-12-14T09:00:02Z", "второе")})
+		d.expectSelfName()
+
+		res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ownTexts(res)).To(Equal([]string{"первое", "второе", "третье"}))
+	})
+
 	It("не читает чаты без активности за период", func(ctx SpecContext) {
 		d.expectSocket()
 		d.expectChatList(activeChat(teamID, "Команда", recent), activeChat(opsID, "Архив", longAgo))
@@ -294,6 +343,36 @@ var _ = Describe("Client.OwnMessages", func() {
 			Expect(err).NotTo(HaveOccurred())
 			Expect(ownTexts(res)).To(Equal([]string{"моё"}))
 			Expect(res.Incomplete).To(ConsistOf(ContainSubstring("threads")))
+		})
+	})
+
+	Context("когда список тредов упёрся в лимит", func() {
+		It("сообщает, что треды просмотрены не все", func(ctx SpecContext) {
+			d.expectSocket()
+			d.expectChatList(activeChat(teamID, "Команда", recent))
+			threads := make([]map[string]any, 0, 200)
+			for i := range 200 {
+				threads = append(threads, thread(fmt.Sprintf("old-%d", i), teamID, longAgo))
+			}
+			d.expectThreadList(nil, threads...)
+			d.expectPages(teamID, []express.Event{d.ownIn(teamID, "s1", recent, "моё")})
+			d.expectSelfName()
+
+			res, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince})
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(res.Incomplete).To(ConsistOf(ContainSubstring("threads")))
+		})
+	})
+
+	Context("когда chat — UUID, которого нет среди чатов", func() {
+		It("возвращает ErrChatNotFound, ничего не читая", func(ctx SpecContext) {
+			d.expectSocket()
+			d.expectChatList(activeChat(teamID, "Команда", recent))
+
+			_, err := d.client().OwnMessages(ctx, express.OwnOptions{Since: ownSince, Chat: ownThreadID})
+
+			Expect(err).To(MatchError(express.ErrChatNotFound))
 		})
 	})
 

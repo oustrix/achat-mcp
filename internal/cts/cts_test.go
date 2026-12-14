@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/coder/websocket"
 	. "github.com/onsi/ginkgo/v2"
@@ -150,6 +151,19 @@ var _ = Describe("API", func() {
 		})
 	})
 
+	Context("когда ответ не разобрать", func() {
+		It("не кладёт тело ответа в ошибку", func(ctx SpecContext) {
+			srv.response = `{"result":{"name":"private-data","n":"x"}}`
+			tokens.EXPECT().Credentials(gomock.Any()).Return(credsWith("good"), nil)
+
+			var out struct{ N int }
+			err := api.Get(ctx, "/api/v1/x", &out)
+
+			Expect(err).To(MatchError(ContainSubstring("decode")))
+			Expect(err.Error()).NotTo(ContainSubstring("private-data"))
+		})
+	})
+
 	Context("когда кредов нет", func() {
 		It("возвращает ошибку хранилища", func(ctx SpecContext) {
 			tokens.EXPECT().Credentials(gomock.Any()).Return(config.Credentials{}, config.ErrNotLoggedIn)
@@ -260,6 +274,86 @@ var _ = Describe("Dialer", func() {
 
 		Expect(srv.seenTokens()).To(Equal([]string{"good"}))
 		Expect(srv.keyIDs).To(Equal([]string{"cts-key-1"}))
+	})
+
+	Context("когда сокет уже открыт", func() {
+		It("открывает следующий только после закрытия первого", func(ctx SpecContext) {
+			tokens.EXPECT().Credentials(gomock.Any()).Return(credsWith("good"), nil).Times(2)
+
+			first, err := dialer.Dial(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			second := make(chan error, 1)
+			go func() {
+				sock, err := dialer.Dial(ctx)
+				if err == nil {
+					err = sock.Close()
+				}
+				second <- err
+			}()
+
+			Consistently(second, 200*time.Millisecond).ShouldNot(Receive())
+			Expect(first.Close()).To(Succeed())
+			Eventually(second, 5*time.Second).Should(Receive(BeNil()))
+		})
+
+		It("перестаёт ждать, когда истёк контекст", func(ctx SpecContext) {
+			tokens.EXPECT().Credentials(gomock.Any()).Return(credsWith("good"), nil)
+
+			first, err := dialer.Dial(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(first.Close)
+
+			short, cancel := context.WithTimeout(ctx, 100*time.Millisecond)
+			defer cancel()
+
+			_, err = dialer.Dial(short)
+
+			Expect(err).To(MatchError(context.DeadlineExceeded))
+		})
+
+		It("отпускает очередь, даже если сокет закрыли дважды", func(ctx SpecContext) {
+			tokens.EXPECT().Credentials(gomock.Any()).Return(credsWith("good"), nil).Times(3)
+
+			first, err := dialer.Dial(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(first.Close()).To(Succeed())
+			_ = first.Close()
+
+			second, err := dialer.Dial(ctx)
+			Expect(err).NotTo(HaveOccurred())
+
+			third := make(chan error, 1)
+			go func() {
+				sock, err := dialer.Dial(ctx)
+				if err == nil {
+					err = sock.Close()
+				}
+				third <- err
+			}()
+
+			Consistently(third, 200*time.Millisecond).ShouldNot(Receive())
+			Expect(second.Close()).To(Succeed())
+			Eventually(third, 5*time.Second).Should(Receive(BeNil()))
+		})
+	})
+
+	Context("когда подключиться не удалось", func() {
+		It("не держит очередь для следующего подключения", func(ctx SpecContext) {
+			gomock.InOrder(
+				tokens.EXPECT().Credentials(gomock.Any()).Return(config.Credentials{}, config.ErrNotLoggedIn),
+				tokens.EXPECT().Credentials(gomock.Any()).Return(credsWith("good"), nil),
+			)
+			_, err := dialer.Dial(ctx)
+			Expect(err).To(MatchError(config.ErrNotLoggedIn))
+
+			short, cancel := context.WithTimeout(ctx, 2*time.Second)
+			defer cancel()
+			sock, err := dialer.Dial(short)
+
+			Expect(err).NotTo(HaveOccurred())
+			Expect(sock.Close()).To(Succeed())
+		})
 	})
 
 	Context("когда сокет отверг токен", func() {

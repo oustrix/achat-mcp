@@ -92,6 +92,12 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 			return OwnResult{}, err
 		}
 
+		// resolveChat lets an unknown UUID through as a possible thread id;
+		// here only a listed chat has a history to read.
+		if _, ok := byID[chat.ID]; !ok {
+			return OwnResult{}, fmt.Errorf("%w: %q", ErrChatNotFound, opts.Chat)
+		}
+
 		chatID = chat.ID
 	}
 
@@ -107,8 +113,13 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 	}
 
 	threads, err := listThreads(ctx, sock, chatID)
-	if err != nil {
+
+	switch {
+	case err != nil:
 		res.Incomplete = append(res.Incomplete, "threads (thread_list failed)")
+	case len(threads) >= threadListLimit:
+		res.Incomplete = append(res.Incomplete,
+			fmt.Sprintf("threads (thread_list returned its limit of %d; later threads were not read)", threadListLimit))
 	}
 
 	for _, t := range threads {
@@ -149,8 +160,15 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 			where[ev.SyncID] = src
 		}
 
+		// Pages come newest first: reverse so equal times keep the server's order.
+		slices.Reverse(found)
 		events = append(events, found...)
 	}
+
+	// Sort on the full-precision event time; Item.Time keeps whole seconds only.
+	slices.SortStableFunc(events, func(a, b Event) int {
+		return EventTime(a.InsertedAt).Compare(EventTime(b.InsertedAt))
+	})
 
 	items := c.normalize(ctx, c.decrypt(ctx, events), nil)
 
@@ -159,10 +177,6 @@ func (c *Client) OwnMessages(ctx context.Context, opts OwnOptions) (OwnResult, e
 		src := where[it.SyncID]
 		res.Messages = append(res.Messages, OwnItem{ChatID: src.chat.ID, Chat: src.chat.Name, ThreadID: src.threadID, Item: it})
 	}
-
-	slices.SortStableFunc(res.Messages, func(a, b OwnItem) int {
-		return EventTime(a.Time).Compare(EventTime(b.Time))
-	})
 
 	return res, nil
 }
