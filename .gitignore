@@ -1,0 +1,5 @@
+/achat-mcp
+/bin/
+credentials.json
+*.test
+*.out
