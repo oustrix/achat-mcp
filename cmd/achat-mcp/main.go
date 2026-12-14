@@ -3,6 +3,7 @@
 // Usage:
 //
 //	achat-mcp login   register this device by scanning a QR code
+//	achat-mcp probe   check the socket: authenticate and count chats
 //
 // Configuration comes from the environment (see internal/config).
 // Everything except the MCP protocol itself goes to stderr.
@@ -10,6 +11,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,9 +23,15 @@ import (
 
 	"github.com/oustrix/achat-mcp/internal/auth"
 	"github.com/oustrix/achat-mcp/internal/config"
+	"github.com/oustrix/achat-mcp/internal/ws"
 )
 
-const loginTimeout = 5 * time.Minute
+const (
+	loginTimeout = 5 * time.Minute
+	probeTimeout = 30 * time.Second
+)
+
+const usage = "usage: achat-mcp login|probe"
 
 func main() {
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -35,8 +43,8 @@ func main() {
 }
 
 func run(args []string, log *slog.Logger) error {
-	if len(args) != 1 || args[0] != "login" {
-		return errors.New("usage: achat-mcp login")
+	if len(args) != 1 {
+		return errors.New(usage)
 	}
 
 	cfg, err := config.Load(os.Getenv)
@@ -47,10 +55,21 @@ func run(args []string, log *slog.Logger) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 
+	switch args[0] {
+	case "login":
+		return login(ctx, cfg, log)
+	case "probe":
+		return probe(ctx, cfg, log)
+	default:
+		return errors.New(usage)
+	}
+}
+
+func login(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
 
-	login := &auth.QRLogin{
+	qr := &auth.QRLogin{
 		Config: cfg,
 		Log:    log,
 		ShowQR: func(payload string) error {
@@ -61,7 +80,7 @@ func run(args []string, log *slog.Logger) error {
 		},
 	}
 
-	creds, err := login.Run(ctx)
+	creds, err := qr.Run(ctx)
 	if err != nil {
 		return err
 	}
@@ -72,6 +91,53 @@ func run(args []string, log *slog.Logger) error {
 	}
 
 	log.Info("credentials saved", "dir", cfg.StateDir)
+
+	return nil
+}
+
+// probe authenticates on the socket and reports how many chats it sees.
+// It prints no chat content.
+func probe(ctx context.Context, cfg config.Config, log *slog.Logger) error {
+	ctx, cancel := context.WithTimeout(ctx, probeTimeout)
+	defer cancel()
+
+	creds, err := config.NewStore(cfg.StateDir).Load()
+	if err != nil {
+		return err
+	}
+
+	if creds.CTS == nil {
+		return errors.New("no cts key in credentials: run achat-mcp login")
+	}
+
+	log.Info("token", "expires_at", creds.TokenExpiresAt.Local().Format(time.RFC3339))
+
+	conn, err := ws.Dial(ctx, ws.Options{
+		BaseURL: "wss://" + cfg.Host,
+		Origin:  cfg.WebOrigin(),
+		Token:   creds.AccessToken,
+		KeyID:   creds.CTS.KeyID,
+	})
+	if err != nil {
+		return err
+	}
+	defer conn.Close() //nolint:errcheck // Close always returns nil
+
+	log.Info("socket authenticated")
+
+	resp, err := conn.Request(ctx, "system", "chat_list", map[string]any{"since": nil, "request_version": 6})
+	if err != nil {
+		return err
+	}
+
+	var list struct {
+		ChatList []json.RawMessage `json:"chat_list"`
+	}
+	if err := json.Unmarshal(resp, &list); err != nil {
+		return fmt.Errorf("decode chat_list: %w", err)
+	}
+
+	log.Info("chat_list ok", "chats", len(list.ChatList))
 
 	return nil
 }
