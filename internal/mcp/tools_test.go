@@ -26,7 +26,7 @@ var _ = Describe("Сервер", func() {
 		d = newDeps()
 	})
 
-	It("объявляет пять инструментов, все только для чтения", func(ctx SpecContext) {
+	It("объявляет шесть инструментов, все только для чтения", func(ctx SpecContext) {
 		res, err := d.connect(ctx).ListTools(ctx, nil)
 
 		Expect(err).NotTo(HaveOccurred())
@@ -38,7 +38,7 @@ var _ = Describe("Сервер", func() {
 			Expect(t.Annotations.ReadOnlyHint).To(BeTrue(), t.Name)
 		}
 
-		Expect(names).To(ConsistOf("chats_list", "chats_find", "messages_list", "thread_read", "status"))
+		Expect(names).To(ConsistOf("chats_list", "chats_find", "messages_list", "thread_read", "my_messages", "status"))
 	})
 })
 
@@ -242,6 +242,81 @@ var _ = Describe("status", func() {
 
 			Expect(out.LoggedIn).To(BeFalse())
 			Expect(out.Error).To(ContainSubstring("achat-mcp login"))
+		})
+	})
+})
+
+var _ = Describe("my_messages", func() {
+	var (
+		d    deps
+		mine express.OwnResult
+	)
+
+	BeforeEach(func() {
+		d = newDeps()
+		mine = express.OwnResult{
+			Scanned:    7,
+			Incomplete: []string{"Команда эксплуатации"},
+			Messages: []express.OwnItem{{
+				ChatID: teamID, Chat: "Команда", Item: express.Item{SyncID: "s1", Own: true, Message: "готово"},
+			}},
+		}
+	})
+
+	It("собирает свои сообщения по всем чатам с начала периода", func(ctx SpecContext) {
+		d.reader.EXPECT().
+			OwnMessages(gomock.Any(), gomock.Cond(func(o express.OwnOptions) bool {
+				return o.ChatID == "" && o.Since.Equal(time.Date(2026, 12, 7, 0, 0, 0, 0, zone))
+			})).
+			Return(mine, nil)
+
+		var out mcp.OwnOutput
+		output(d.call(ctx, "my_messages", map[string]any{"since": "2026-12-07"}), &out)
+
+		Expect(out).To(Equal(mcp.OwnOutput{
+			Since: "2026-12-07T00:00:00+05:00", Count: 1, Scanned: 7,
+			Incomplete: []string{"Команда эксплуатации"}, Messages: mine.Messages,
+		}))
+	})
+
+	It("с chat ищет только в этом чате", func(ctx SpecContext) {
+		d.reader.EXPECT().ResolveChat(gomock.Any(), "команда").Return(team, nil)
+		d.reader.EXPECT().
+			OwnMessages(gomock.Any(), gomock.Cond(func(o express.OwnOptions) bool { return o.ChatID == teamID })).
+			Return(mine, nil)
+
+		var out mcp.OwnOutput
+		output(d.call(ctx, "my_messages", map[string]any{"since": "2026-12-07", "chat": "команда"}), &out)
+
+		Expect(out.Count).To(Equal(1))
+	})
+
+	Context("когда since не указан", func() {
+		It("отказывает, ничего не читая", func(ctx SpecContext) {
+			res := d.call(ctx, "my_messages", map[string]any{"since": ""})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("since"))
+		})
+	})
+
+	Context("когда период длиннее 30 дней", func() {
+		It("отказывает, ничего не читая", func(ctx SpecContext) {
+			res := d.call(ctx, "my_messages", map[string]any{"since": "2026-11-13"})
+
+			Expect(res.IsError).To(BeTrue())
+			Expect(errorText(res)).To(ContainSubstring("30 days"))
+		})
+	})
+
+	Context("когда начало периода ровно 30 дней назад", func() {
+		It("читает", func(ctx SpecContext) {
+			d.reader.EXPECT().OwnMessages(gomock.Any(), gomock.Any()).Return(mine, nil)
+
+			var out mcp.OwnOutput
+			output(d.call(ctx, "my_messages", map[string]any{"since": "2026-11-14T12:00:00+05:00"}), &out)
+
+			Expect(out.Count).To(Equal(1))
 		})
 	})
 })

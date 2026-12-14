@@ -34,6 +34,7 @@ Claude Code:
 | `chats_find`    | chats whose name contains `query`                                |
 | `messages_list` | a chat's messages: `chat`, `limit`, `since`, `before_message_id` |
 | `thread_read`   | a thread by the `message_id` of its first message                |
+| `my_messages`   | your own messages since a moment (≤ 30 days), across chats or in `chat` |
 | `status`        | login state and token expiry                                     |
 
 ## Configuration

@@ -54,6 +54,13 @@ func (f eventFactory) keys() express.Keys {
 func (f eventFactory) event(syncID string, payload map[string]any) express.Event {
 	GinkgoHelper()
 
+	return f.eventIn(testChatID, syncID, payload)
+}
+
+// eventIn — то же для события из чата (или треда) chatID.
+func (f eventFactory) eventIn(chatID, syncID string, payload map[string]any) express.Event {
+	GinkgoHelper()
+
 	msgKey := make([]byte, 32)
 	_, err := rand.Read(msgKey)
 	Expect(err).NotTo(HaveOccurred())
@@ -74,12 +81,12 @@ func (f eventFactory) event(syncID string, payload map[string]any) express.Event
 	_, err = rand.Read(bodyNonce)
 	Expect(err).NotTo(HaveOccurred())
 
-	sealedBody := aead.Seal(bodyNonce, bodyNonce, plain, []byte(testChatID+":"+syncID))
+	sealedBody := aead.Seal(bodyNonce, bodyNonce, plain, []byte(chatID+":"+syncID))
 
 	return express.Event{
 		SyncID:      syncID,
 		EventType:   "message_new",
-		GroupChatID: testChatID,
+		GroupChatID: chatID,
 		Sender:      senderHUID,
 		SenderKeyID: senderKeyID,
 		InsertedAt:  "2026-12-14T09:00:00.000000Z",

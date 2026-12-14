@@ -78,14 +78,14 @@ func serve(ctx context.Context, cfg config.Config, log *slog.Logger) error {
 	httpClient := &http.Client{Timeout: httpTimeout}
 	session := newSession(cfg, httpClient)
 
-	reader := &mcpserver.LazyReader{Build: func(ctx context.Context) (mcpserver.Reader, error) {
+	reader := &mcpserver.LazyReader{Builder: mcpserver.BuilderFunc(func(ctx context.Context) (mcpserver.Reader, error) {
 		client, err := newClient(ctx, cfg, session, httpClient)
 		if err != nil {
 			return nil, err
 		}
 
 		return client, nil
-	}}
+	})}
 
 	server := mcpserver.NewServer(mcpserver.Options{Reader: reader, Auth: session})
 

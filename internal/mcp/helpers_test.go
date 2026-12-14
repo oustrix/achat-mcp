@@ -24,6 +24,9 @@ const (
 // zone отличается от местной зоны машины, чтобы тест ловил её подмену.
 var zone = time.FixedZone("UTC+5", 5*60*60)
 
+// now — текущее время сервера в тестах.
+var now = time.Date(2026, 12, 14, 12, 0, 0, 0, zone)
+
 type deps struct {
 	reader *mocks.MockReader
 	auth   *mocks.MockAuth
@@ -39,7 +42,7 @@ func newDeps() deps {
 func (d deps) connect(ctx context.Context) *sdk.ClientSession {
 	GinkgoHelper()
 
-	server := mcp.NewServer(mcp.Options{Reader: d.reader, Auth: d.auth, Location: zone})
+	server := mcp.NewServer(mcp.Options{Reader: d.reader, Auth: d.auth, Location: zone, Now: func() time.Time { return now }})
 	serverT, clientT := sdk.NewInMemoryTransports()
 
 	ss, err := server.Connect(ctx, serverT, nil)

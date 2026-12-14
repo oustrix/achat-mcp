@@ -10,7 +10,7 @@ import (
 // LazyReader builds the reader on first use and keeps it once built, so the
 // server starts before login and works after it without a restart.
 type LazyReader struct {
-	Build func(ctx context.Context) (Reader, error)
+	Builder Builder
 
 	mu     sync.Mutex
 	reader Reader
@@ -21,7 +21,7 @@ func (l *LazyReader) get(ctx context.Context) (Reader, error) {
 	defer l.mu.Unlock()
 
 	if l.reader == nil {
-		r, err := l.Build(ctx)
+		r, err := l.Builder.Build(ctx)
 		if err != nil {
 			return nil, err
 		}
@@ -81,4 +81,14 @@ func (l *LazyReader) Thread(ctx context.Context, threadID string, limit int) (ex
 	}
 
 	return r.Thread(ctx, threadID, limit)
+}
+
+// OwnMessages collects the user's own messages (see Reader).
+func (l *LazyReader) OwnMessages(ctx context.Context, opts express.OwnOptions) (express.OwnResult, error) {
+	r, err := l.get(ctx)
+	if err != nil {
+		return express.OwnResult{}, err
+	}
+
+	return r.OwnMessages(ctx, opts)
 }

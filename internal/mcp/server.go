@@ -23,6 +23,27 @@ type Options struct {
 	Auth   Auth
 	// Location reads dates in since; nil means time.Local.
 	Location *time.Location
+	// Now is the current time; nil means time.Now.
+	Now func() time.Time
+}
+
+// MaxOwnPeriod bounds my_messages: it reads every active chat's history back
+// to since.
+const MaxOwnPeriod = 30 * 24 * time.Hour
+
+// OwnInput is the my_messages input.
+type OwnInput struct {
+	Since string `json:"since" jsonschema:"start of the period, at most 30 days ago: ISO time or YYYY-MM-DD (local midnight)"`
+	Chat  string `json:"chat,omitempty" jsonschema:"only this chat (chat_id or a unique part of its name) and its threads"`
+}
+
+// OwnOutput is the user's own messages across chats, oldest first.
+type OwnOutput struct {
+	Since      string            `json:"since"`
+	Count      int               `json:"count"`
+	Scanned    int               `json:"chats_scanned"`
+	Incomplete []string          `json:"incomplete,omitempty"`
+	Messages   []express.OwnItem `json:"messages"`
 }
 
 // ChatsOutput is a list of chats.
@@ -89,6 +110,9 @@ func NewServer(opts Options) *mcp.Server {
 			"Page back with before_message_id (the oldest sync_id seen) while has_more is true."), t.messagesList)
 	mcp.AddTool(s, readOnly("thread_read",
 		"Read a thread: pass the sync_id of the message that started it (thread_started is true)."), t.threadRead)
+	mcp.AddTool(s, readOnly("my_messages",
+		"List the user's own messages since a moment (at most 30 days ago) across all chats and threads, "+
+			"or in one chat, oldest first, each with its chat. Chats not read to the end are listed in incomplete."), t.myMessages)
 	mcp.AddTool(s, readOnly("status",
 		"Check the login: user and access token expiry."), t.status)
 
@@ -206,6 +230,59 @@ func (t tools) status(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (
 	}
 
 	return nil, out, nil
+}
+
+func (t tools) myMessages(ctx context.Context, _ *mcp.CallToolRequest, in OwnInput) (*mcp.CallToolResult, OwnOutput, error) {
+	raw := strings.TrimSpace(in.Since)
+	if raw == "" {
+		return nil, OwnOutput{}, errors.New("since is required: an ISO time or YYYY-MM-DD, at most 30 days ago")
+	}
+
+	since, err := express.ParseSince(raw, t.location())
+	if err != nil {
+		return nil, OwnOutput{}, fmt.Errorf("since: want an ISO time or YYYY-MM-DD: %w", err)
+	}
+
+	if since.Before(t.now().Add(-MaxOwnPeriod)) {
+		return nil, OwnOutput{}, errors.New("since: the period is limited to 30 days; read older history per chat with messages_list")
+	}
+
+	opts := express.OwnOptions{Since: since}
+
+	if query := strings.TrimSpace(in.Chat); query != "" {
+		chat, err := t.opts.Reader.ResolveChat(ctx, query)
+		if err != nil {
+			return nil, OwnOutput{}, explain(err)
+		}
+
+		opts.ChatID = chat.ID
+	}
+
+	res, err := t.opts.Reader.OwnMessages(ctx, opts)
+	if err != nil {
+		return nil, OwnOutput{}, explain(err)
+	}
+
+	msgs := res.Messages
+	if msgs == nil {
+		msgs = []express.OwnItem{}
+	}
+
+	return nil, OwnOutput{
+		Since:      since.In(t.location()).Format(time.RFC3339),
+		Count:      len(msgs),
+		Scanned:    res.Scanned,
+		Incomplete: res.Incomplete,
+		Messages:   msgs,
+	}, nil
+}
+
+func (t tools) now() time.Time {
+	if t.opts.Now != nil {
+		return t.opts.Now()
+	}
+
+	return time.Now()
 }
 
 func (t tools) location() *time.Location {

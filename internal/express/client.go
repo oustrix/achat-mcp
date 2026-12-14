@@ -143,6 +143,7 @@ type wireChat struct {
 	Type        string   `json:"chat_type"`
 	Members     int      `json:"members_count"`
 	MemberHUIDs []string `json:"member_huids"`
+	LastEventAt string   `json:"last_event_inserted_at"`
 }
 
 // Chats lists the user's chats; a DM is named after the other person.
@@ -153,6 +154,26 @@ func (c *Client) Chats(ctx context.Context) ([]Chat, error) {
 	}
 	defer sock.Close() //nolint:errcheck // a read-only socket
 
+	listed, err := c.listChats(ctx, sock)
+	if err != nil {
+		return nil, err
+	}
+
+	chats := make([]Chat, 0, len(listed))
+	for _, l := range listed {
+		chats = append(chats, l.Chat)
+	}
+
+	return chats, nil
+}
+
+// listedChat is a chat with the time of its last event (zero when unknown).
+type listedChat struct {
+	Chat
+	lastEvent time.Time
+}
+
+func (c *Client) listChats(ctx context.Context, sock Socket) ([]listedChat, error) {
 	raw, err := sock.Request(ctx, "system", "chat_list", map[string]any{"since": nil, "request_version": 6})
 	if err != nil {
 		return nil, fmt.Errorf("express: chat_list: %w", err)
@@ -178,7 +199,7 @@ func (c *Client) Chats(ctx context.Context) ([]Chat, error) {
 	// Without names the DMs keep the server's name; the list is still useful.
 	_ = c.resolveNames(ctx, others)
 
-	chats := make([]Chat, 0, len(resp.ChatList))
+	chats := make([]listedChat, 0, len(resp.ChatList))
 
 	for _, ch := range resp.ChatList {
 		if !readable(ch.Type) {
@@ -193,7 +214,7 @@ func (c *Client) Chats(ctx context.Context) ([]Chat, error) {
 			}
 		}
 
-		chats = append(chats, chat)
+		chats = append(chats, listedChat{Chat: chat, lastEvent: EventTime(ch.LastEventAt)})
 	}
 
 	return chats, nil
@@ -358,11 +379,21 @@ func (c *Client) read(ctx context.Context, chatID string, limit int, beforeID st
 }
 
 func history(ctx context.Context, sock Socket, chatID string, limit int, beforeID string) ([]Event, error) {
-	topic := "groupchat:" + chatID
+	subscribe(ctx, sock, chatID)
 
-	// The web client subscribes before reading, but the server may refuse with
-	// "unmatched topic" and still serve the history: a refusal is not fatal.
-	_, _ = sock.Request(ctx, topic, "subscribe_to_chat_activities", map[string]any{"group_chat_id": chatID})
+	return historyPage(ctx, sock, chatID, limit, beforeID)
+}
+
+// subscribe joins a chat's topic as the web client does before reading. The
+// server may refuse with "unmatched topic" and still serve the history: a
+// refusal is not fatal.
+func subscribe(ctx context.Context, sock Socket, chatID string) {
+	_, _ = sock.Request(ctx, "groupchat:"+chatID, "subscribe_to_chat_activities", map[string]any{"group_chat_id": chatID})
+}
+
+// historyPage reads up to limit events before beforeID (or the newest), newest first.
+func historyPage(ctx context.Context, sock Socket, chatID string, limit int, beforeID string) ([]Event, error) {
+	topic := "groupchat:" + chatID
 
 	payload := map[string]any{
 		"direction":               "backward",

@@ -15,6 +15,7 @@ import (
 
 	config "github.com/oustrix/achat-mcp/internal/config"
 	express "github.com/oustrix/achat-mcp/internal/express"
+	mcp "github.com/oustrix/achat-mcp/internal/mcp"
 	gomock "go.uber.org/mock/gomock"
 )
 
@@ -87,6 +88,21 @@ func (mr *MockReaderMockRecorder) Messages(ctx, chatID, opts any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Messages", reflect.TypeOf((*MockReader)(nil).Messages), ctx, chatID, opts)
 }
 
+// OwnMessages mocks base method.
+func (m *MockReader) OwnMessages(ctx context.Context, opts express.OwnOptions) (express.OwnResult, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "OwnMessages", ctx, opts)
+	ret0, _ := ret[0].(express.OwnResult)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// OwnMessages indicates an expected call of OwnMessages.
+func (mr *MockReaderMockRecorder) OwnMessages(ctx, opts any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "OwnMessages", reflect.TypeOf((*MockReader)(nil).OwnMessages), ctx, opts)
+}
+
 // ResolveChat mocks base method.
 func (m *MockReader) ResolveChat(ctx context.Context, query string) (express.Chat, error) {
 	m.ctrl.T.Helper()
@@ -154,4 +170,43 @@ func (m *MockAuth) Credentials(ctx context.Context) (config.Credentials, error) 
 func (mr *MockAuthMockRecorder) Credentials(ctx any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Credentials", reflect.TypeOf((*MockAuth)(nil).Credentials), ctx)
+}
+
+// MockBuilder is a mock of Builder interface.
+type MockBuilder struct {
+	ctrl     *gomock.Controller
+	recorder *MockBuilderMockRecorder
+	isgomock struct{}
+}
+
+// MockBuilderMockRecorder is the mock recorder for MockBuilder.
+type MockBuilderMockRecorder struct {
+	mock *MockBuilder
+}
+
+// NewMockBuilder creates a new mock instance.
+func NewMockBuilder(ctrl *gomock.Controller) *MockBuilder {
+	mock := &MockBuilder{ctrl: ctrl}
+	mock.recorder = &MockBuilderMockRecorder{mock}
+	return mock
+}
+
+// EXPECT returns an object that allows the caller to indicate expected use.
+func (m *MockBuilder) EXPECT() *MockBuilderMockRecorder {
+	return m.recorder
+}
+
+// Build mocks base method.
+func (m *MockBuilder) Build(ctx context.Context) (mcp.Reader, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Build", ctx)
+	ret0, _ := ret[0].(mcp.Reader)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// Build indicates an expected call of Build.
+func (mr *MockBuilderMockRecorder) Build(ctx any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Build", reflect.TypeOf((*MockBuilder)(nil).Build), ctx)
 }
