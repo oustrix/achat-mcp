@@ -511,7 +511,12 @@ func (c *Client) senderKeys(ctx context.Context, events []Event) map[string][]by
 func (c *Client) normalize(ctx context.Context, msgs []Message, replies map[string]int) []Item {
 	var huids []string
 
+	// A quote carries mention tokens with the quoted message's own ids, which
+	// only that message maps to huids: when it is on this page, quote its body.
+	bodies := make(map[string]string, len(msgs))
+
 	for _, m := range msgs {
+		bodies[m.SyncID] = m.Body
 		huids = append(huids, m.Sender)
 		huids = append(huids, m.Mentions...)
 
@@ -556,7 +561,7 @@ func (c *Client) normalize(ctx context.Context, msgs []Message, replies map[stri
 				MessageID:  m.Reply.SyncID,
 				Sender:     c.nameOf(m.Reply.Sender),
 				SenderHUID: m.Reply.Sender,
-				Text:       truncate(c.renderMentions(m.Reply.Body), replyTextLimit),
+				Text:       truncate(c.renderMentions(quoted(bodies, *m.Reply)), replyTextLimit),
 			}
 		}
 
@@ -568,6 +573,15 @@ func (c *Client) normalize(ctx context.Context, msgs []Message, replies map[stri
 	}
 
 	return items
+}
+
+// quoted is the text of a quote: the quoted message's body when it is known.
+func quoted(bodies map[string]string, r Reply) string {
+	if body, ok := bodies[r.SyncID]; ok {
+		return body
+	}
+
+	return r.Body
 }
 
 func (c *Client) renderMentions(body string) string {

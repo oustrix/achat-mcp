@@ -312,6 +312,35 @@ var _ = Describe("Client.Messages", func() {
 	})
 })
 
+var _ = Describe("Client.Messages, цитата с упоминанием", func() {
+	It("показывает в цитате имя, если исходное сообщение есть на странице", func(ctx SpecContext) {
+		d := newClientDeps()
+		d.expectSocket()
+		question := d.f.event("s1", map[string]any{
+			"type": "text", "body": "@{mention:m-1} глянь",
+			"mentions": []map[string]any{{
+				"mention_type": "user", "mention_id": "m-1",
+				"mention_data": map[string]any{"user_huid": mentionedHID},
+			}},
+		})
+		question.InsertedAt = "2026-12-14T09:00:00Z"
+		answer := d.f.event("s2", map[string]any{
+			"type": "text", "body": "ок",
+			"reply": map[string]any{"sync_id": "s1", "payload": map[string]any{"from": senderHUID, "body": "@{mention:m-1} глянь"}},
+		})
+		answer.InsertedAt = "2026-12-14T09:05:00Z"
+		d.expectHistory(testChatID, 20, "", answer, question)
+		d.expectSenderKey()
+		d.expectProfiles([]string{senderHUID, mentionedHID},
+			map[string]string{senderHUID: "Петров Пётр", mentionedHID: "Сидорова Анна"})
+
+		page, err := d.client().Messages(ctx, testChatID, express.MessagesOptions{})
+
+		Expect(err).NotTo(HaveOccurred())
+		Expect(page.Messages[1].ReplyTo.Text).To(Equal("@Сидорова Анна глянь"))
+	})
+})
+
 var _ = Describe("Client.Thread", func() {
 	var d clientDeps
 
