@@ -3,6 +3,7 @@ module github.com/oustrix/achat-mcp
 go 1.27
 
 require (
+	github.com/coder/websocket v1.8.16
 	github.com/mdp/qrterminal/v3 v3.2.1
 	github.com/onsi/ginkgo/v2 v2.37.0
 	github.com/onsi/gomega v1.45.0
